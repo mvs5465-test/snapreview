@@ -16,7 +16,15 @@ import {
   submitInlinePullRequestComment,
   submitPullRequestReview
 } from "./github.js";
-import { hasConfiguredAllowedUsers, isViewerAllowed, parseAllowedGithubUsers } from "./access-control.js";
+import {
+  filterDashboardData,
+  hasConfiguredAllowedUsers,
+  isRepositoryAllowed,
+  isViewerAllowed,
+  parseAllowedGithubOrgs,
+  parseAllowedGithubRepositories,
+  parseAllowedGithubUsers
+} from "./access-control.js";
 import { auditLog, logger, requestLogger } from "./logger.js";
 import { applyClientSessionState } from "./client-state.js";
 import { metricsContentType, metricsMiddleware, renderMetrics } from "./metrics.js";
@@ -32,6 +40,8 @@ const configuredOrgs = (process.env.GITHUB_ORGS || org)
   .split(",")
   .map((value) => value.trim())
   .filter(Boolean);
+const allowedGithubOrgs = parseAllowedGithubOrgs(process.env.ALLOWED_GITHUB_ORGS, configuredOrgs);
+const allowedGithubRepositories = parseAllowedGithubRepositories();
 
 if (!org) {
   throw new Error("Missing GITHUB_ORG environment variable.");
@@ -214,6 +224,9 @@ function readinessHealth() {
       githubAccessConfigured: hasServerGithubAccess(),
       allowedUsersConfigured: hasConfiguredAllowedUsers(allowedGithubUsers),
       allowedUsersCount: allowedGithubUsers.size,
+      allowedOrgsCount: allowedGithubOrgs.size,
+      allowedRepositoriesConfigured: allowedGithubRepositories.size > 0,
+      allowedRepositoriesCount: allowedGithubRepositories.size,
       authMode: sessionState.authMode,
       sessionStoreType: sessionState.storeType,
       sessionStoreReady: sessionState.isReady(),
@@ -299,6 +312,23 @@ function denyAccess(req, res, { apiMessage = "Access denied.", pageMessage = "Ac
   }
 
   res.status(403).send(pageMessage);
+}
+
+function requireAllowedRepository(req, res, repoFullName) {
+  if (isRepositoryAllowed(repoFullName, allowedGithubOrgs, allowedGithubRepositories)) {
+    return true;
+  }
+
+  auditLog(req, "access_denied", {
+    viewer: req.session?.githubAuth?.viewer?.login || null,
+    repoFullName,
+    reason: "repository_not_allowlisted"
+  }, "failure");
+  denyAccess(req, res, {
+    apiMessage: "This repository is not allowed in SnapReview.",
+    pageMessage: "This repository is not allowed in SnapReview."
+  });
+  return false;
 }
 
 function requireAuth(req, res, next) {
@@ -614,8 +644,10 @@ async function loadData(req, res) {
         orgsToLoad.map((orgName) => getDashboardData(orgName, accessToken, { includeAdvancedMetadata }))
       );
       const data = combineDashboards(dashboards, selectedOrg);
-      data.orgOptions = availableOrgs;
-      return applyClientSessionState(data, req);
+      return applyClientSessionState(filterDashboardData({
+        ...data,
+        orgOptions: availableOrgs
+      }, allowedGithubOrgs, allowedGithubRepositories), req);
     });
   } catch (error) {
     req.log.error({ err: error }, "failed to load dashboard data");
@@ -763,8 +795,10 @@ app.get("/api/dashboard", requireAuth, attachCsrfToken, async (req, res) => {
     );
     const data = combineDashboards(dashboards, selectedOrg);
     res.json({
-      ...applyClientSessionState(data, req),
-      orgOptions: availableOrgs,
+      ...applyClientSessionState(filterDashboardData({
+        ...data,
+        orgOptions: availableOrgs
+      }, allowedGithubOrgs, allowedGithubRepositories), req),
       provider
     });
   } catch (error) {
@@ -782,6 +816,10 @@ app.get("/api/pull-request-details", requireAuth, async (req, res) => {
     return;
   }
 
+  if (!requireAllowedRepository(req, res, String(repoFullName))) {
+    return;
+  }
+
   try {
     const accessToken = getAccessToken(req);
     const data = await getPullRequestDetails(org, repoFullName, pullNumber, accessToken);
@@ -796,6 +834,14 @@ app.post("/api/pull-request-metadata", requireAuth, writeRateLimiter, requireTru
   try {
     const accessToken = getAccessToken(req);
     const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (items.some((item) => !isRepositoryAllowed(item?.repoFullName, allowedGithubOrgs, allowedGithubRepositories))) {
+      auditLog(req, "access_denied", {
+        viewer: req.session?.githubAuth?.viewer?.login || null,
+        reason: "repository_not_allowlisted"
+      }, "failure");
+      res.status(403).json({ error: "One or more repositories are not allowed in SnapReview." });
+      return;
+    }
     const metadata = await getPullRequestMetadataBatch(items, accessToken);
     res.json({ items: metadata });
   } catch (error) {
@@ -825,6 +871,10 @@ app.post("/api/pull-request-review", requireAuth, writeRateLimiter, requireTrust
 
   if ((action === "REQUEST_CHANGES" || action === "COMMENT") && !String(body || "").trim() && normalizedComments.length === 0) {
     res.status(400).json({ error: "A comment is required for this review action." });
+    return;
+  }
+
+  if (!requireAllowedRepository(req, res, String(repo))) {
     return;
   }
 
@@ -911,6 +961,10 @@ app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requ
     return;
   }
 
+  if (!requireAllowedRepository(req, res, String(repo))) {
+    return;
+  }
+
   try {
     await withServerSpan("snapreview.pull_request_inline_comment", {
       "github.repo_full_name": String(repo),
@@ -985,6 +1039,10 @@ app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTruste
     return;
   }
 
+  if (!requireAllowedRepository(req, res, String(repo))) {
+    return;
+  }
+
   try {
     await withServerSpan("snapreview.pull_request_merge", {
       "github.repo_full_name": String(repo),
@@ -1036,6 +1094,10 @@ app.post("/api/pull-request-close", requireAuth, writeRateLimiter, requireTruste
 
   if (!repo || !pullNumber) {
     res.status(400).json({ error: "Invalid close request payload." });
+    return;
+  }
+
+  if (!requireAllowedRepository(req, res, String(repo))) {
     return;
   }
 

@@ -9,6 +9,8 @@
 - `src/bootstrap.js` starts OpenTelemetry, then loads the app.
 - `src/server.js` owns routing, OAuth/session flow, page rendering, health endpoints, metrics exposure, and audit logging hooks.
 - `src/github.js` owns GitHub API access through Octokit and now emits GitHub operation metrics and spans.
+- `src/access-control.js` owns allowlist parsing and enforcement for users, orgs, and repositories.
+- `src/preauth.js` owns the optional trusted-header pre-auth gate (used behind oauth2-proxy or similar).
 - `src/logger.js`, `src/metrics.js`, and `src/tracing.js` are the observability baseline.
 - `chart/` contains the Helm chart used for cluster deployment.
 
@@ -25,13 +27,19 @@
 ## Runtime Config
 - Required baseline:
   - `GITHUB_ORG`
-- full OAuth config
 - OAuth mode requires:
   - `GITHUB_CLIENT_ID`
   - `GITHUB_CLIENT_SECRET`
   - `SESSION_SECRET`
   - `ALLOWED_GITHUB_USERS`
+  - optional `ALLOWED_GITHUB_ORGS`
+  - optional `ALLOWED_GITHUB_REPOSITORIES`
   - `APP_BASE_URL`
+  - optional `PREAUTH_MODE=trusted-header`
+  - optional `PREAUTH_IDENTITY_HEADER`
+  - optional `PREAUTH_EMAIL_HEADER`
+  - optional `PREAUTH_GROUPS_HEADER`
+  - optional `PREAUTH_ALLOWED_GROUPS`
 - Production mode is OAuth-only.
 - Production OAuth deployments are expected to use `SESSION_STORE=redis` with `REDIS_URL`.
 - Observability knobs:
@@ -51,6 +59,13 @@
   - `SESSION_STORE_PREFIX`
 - Request-hardening knobs:
   - `ALLOWED_GITHUB_USERS`
+  - `ALLOWED_GITHUB_ORGS`
+  - `ALLOWED_GITHUB_REPOSITORIES`
+  - `PREAUTH_MODE`
+  - `PREAUTH_IDENTITY_HEADER`
+  - `PREAUTH_EMAIL_HEADER`
+  - `PREAUTH_GROUPS_HEADER`
+  - `PREAUTH_ALLOWED_GROUPS`
   - `ALLOWED_ORIGINS`
   - `REQUEST_BODY_LIMIT`
   - `LOGIN_RATE_LIMIT_MAX`
@@ -87,15 +102,15 @@ Security testing is phased to match deployment:
 
 **Phase 1 — Local Node.js server**
 - Focus: logic flaws, auth flow, input validation, config-dependent bypasses
-- Best tests: TEST-011, TEST-012, TEST-013, TEST-003, TEST-015, TEST-016
+- Best tests: TEST-011, TEST-012, TEST-013, TEST-003, TEST-015, TEST-016, TEST-022, TEST-023
 - Not yet relevant: infrastructure tests (TEST-004, TEST-005, TEST-017, TEST-018)
 
 **Phase 2 — Colima k8s / ArgoCD (local-k8s-argocd + local-k8s-apps cluster)**
-- Focus: infrastructure security, secrets management, network exposure, ingress TLS
-- New concerns: Is `/metrics` reachable outside cluster? Is Redis locked down? Is `APP_BASE_URL` set correctly in Helm values? Pod running as root (TEST-004)?
-- Relevant tests: TEST-001, TEST-004, TEST-005, TEST-007, TEST-017, TEST-018, TEST-019
+- Focus: infrastructure security, secrets management, network exposure, ingress TLS, preauth header stripping
+- New concerns: Is `/metrics` reachable outside cluster? Is Redis locked down? Is `APP_BASE_URL` set correctly in Helm values? Pod running as root (TEST-004)? Are preauth headers stripped at ingress before reaching app (TEST-025)?
+- Relevant tests: TEST-001, TEST-004, TEST-005, TEST-007, TEST-017, TEST-018, TEST-019, TEST-025
 
 **Phase 3 — Private work endpoint (VPN/private URL, not shared until tested)**
-- Focus: real-world attack surface, rate limiting, session security, allowlist enforcement
-- New concerns: Is "private" truly private or just obscure? Who can reach it? Is TLS end-to-end?
-- Relevant tests: TEST-014, TEST-020, TEST-021, all prior tests re-validated in prod config
+- Focus: real-world attack surface, rate limiting, session security, allowlist enforcement, preauth proxy trust
+- New concerns: Is "private" truly private or just obscure? Who can reach it? Is TLS end-to-end? Is the preauth proxy correctly stripping and rewriting identity headers?
+- Relevant tests: TEST-014, TEST-020, TEST-021, TEST-024, TEST-025, all prior tests re-validated in prod config

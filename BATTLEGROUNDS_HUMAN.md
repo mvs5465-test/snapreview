@@ -4,6 +4,21 @@
 
 ---
 
+## Table of Contents
+
+- [What This App Does](#what-this-app-does-and-why-security-matters)
+- [Overall Status](#overall-status)
+- [What We Already Checked](#what-we-already-checked-without-running-the-app)
+- [The Issues We Found](#the-issues-we-found)
+  - [Critical Priority](#critical-priority)
+  - [High Priority](#high-priority)
+  - [Medium Priority](#medium-priority)
+  - [Low Priority](#low-priority)
+- [Deployment Phase Summary](#deployment-phase-summary)
+- [What Needs to Be Fixed](#what-needs-to-be-fixed)
+
+---
+
 ## What This App Does (and Why Security Matters)
 
 SnapReview lets people log in with their GitHub account and manage pull requests — approving them, merging them, leaving comments, and requesting changes. Because it handles real GitHub accounts and can take real actions on real code, keeping it secure is critical. If someone broke in, they could potentially merge bad code, tamper with reviews, or steal GitHub tokens.
@@ -13,7 +28,7 @@ SnapReview lets people log in with their GitHub account and manage pull requests
 ## Overall Status
 
 **Testing phase:** Pre-testing (app still in active development)
-**Tests completed:** 0 of 21
+**Tests completed:** 0 of 26
 **Vulnerabilities confirmed:** 2 (static analysis, not yet exploited)
 **Last updated:** 2026-03-14
 
@@ -21,7 +36,7 @@ SnapReview lets people log in with their GitHub account and manage pull requests
 
 ## What We Already Checked (Without Running the App)
 
-We did a full read-through of all the source code. The good news: the developer did a lot of things right. Here's what's working well:
+We did a full read-through of all the source code including recent new features. The good news: the developer did a lot of things right. Here's what's working well:
 
 - Logging in with GitHub is done securely — the OAuth flow is protected against common attacks
 - Session cookies are set up correctly (HttpOnly, SameSite, secure in production)
@@ -32,115 +47,134 @@ We did a full read-through of all the source code. The good news: the developer 
 - There's rate limiting on login and write actions
 - No hardcoded passwords or secrets were found
 - No known vulnerable npm packages
+- A centralized access control module handles org/repo/user allowlists with deny-by-default
+- An optional workforce pre-authentication layer (behind oauth2-proxy/Keycloak) can gate the app before GitHub login even begins
+- Group-based restrictions on the preauth layer let you limit access to specific workforce groups
 
 ---
 
 ## The Issues We Found
 
-Here's every issue we identified, in plain English, grouped by how serious it is.
-
----
-
-### Medium Priority
-
-**TEST-001 — Anyone can read the app's internal stats**
-The `/metrics` page (used by monitoring tools) has no login required. Anyone who can reach the server can see things like how many GitHub operations are happening and what version the app is. Not catastrophic, but useful info for an attacker scoping things out.
-*Status: Not yet tested*
-
-**TEST-002 — Error messages are too detailed**
-When something goes wrong loading the dashboard, the app shows the full technical error including file paths and library versions. Only logged-in users see this, but it's more info than they need and it could help an attacker understand the internals.
-*Status: Not yet tested*
-
-**TEST-003 — CSRF protection has an off switch**
-If the server is misconfigured (missing a specific environment variable), the origin-checking part of CSRF protection silently turns off and allows requests from anywhere. The app normally requires this variable, so it's not exploitable in a correct setup — but a misconfigured deployment would be wide open.
-*Status: Not yet tested*
-
-**TEST-004 — The app runs as root inside Docker**
-The Docker container runs the Node.js process as the root user. If an attacker ever got code execution inside the container through some other bug, they'd have root access and could do much more damage. Easy fix.
-*Status: Confirmed issue (found in code), not yet exploited*
-
-**TEST-010 — Session fixation**
-Before you log in, could an attacker plant a known session ID in your browser so that after you log in, they know your session? The code looks like it handles this correctly (it regenerates the session on login), but we haven't confirmed it by actually trying.
-*Status: Not yet tested*
-
-**TEST-011 — OAuth login flow manipulation**
-Could an attacker tamper with the GitHub login process to hijack your account or log you in as someone else? The code uses random unpredictable values for this and they appear to be used correctly, but we want to test it for real.
-*Status: Not yet tested*
-
-**TEST-014 — Bypassing rate limits by faking your IP address**
-The app limits how many login attempts you can make. But if you can fake your IP address in a header, you might be able to reset that counter and keep trying indefinitely. Whether this works depends on how the server is configured.
-*Status: Not yet tested*
-
----
-
-### High Priority
-
-**TEST-011 — OAuth flow forgery** *(also listed above — elevated to High)*
-Beyond just replaying the login, an attacker might be able to forge the GitHub callback entirely. We need to test this properly.
-*Status: Not yet tested*
-
-**TEST-013 — Could your GitHub token leak out of the app?**
-Your GitHub token is stored server-side and never sent to the browser — that's what the code says. We want to confirm this is true in practice by checking every API response and error message for any trace of the token.
-*Status: Not yet tested*
-
-**TEST-019 — How does the GitHub OAuth secret get into the server?**
-The app needs a GitHub OAuth client secret to work. How that secret is stored and passed to the running app matters a lot — if it's in a config file, an environment variable that gets logged, or somewhere else insecure, it could be stolen.
-*Status: Not yet tested*
-
-**TEST-020 — Bypassing the allowed users list**
-The app has a feature to restrict who can log in (only specific GitHub usernames). Can this be bypassed? For example, could someone log in with a username that looks similar to an allowed one, or exploit some edge case in how it's checked?
-*Status: Not yet tested*
+Here's every issue we identified, in plain English.
 
 ---
 
 ### Critical Priority
 
 **TEST-012 — Can User A take actions on User B's pull requests?**
-This is the biggest one. The app lets you approve and merge PRs. Can a logged-in user act on pull requests in repos they don't have access to? Even if GitHub would ultimately reject the action, the app should check first — and we need to confirm it does.
+This is the most important test. The app lets you approve and merge PRs. Can a logged-in user act on pull requests in repos they don't have access to? Even if GitHub would ultimately reject the action, the app should check first — and we need to confirm it does.
 *Status: Not yet tested*
 
 ---
 
-### Lower Priority
+### High Priority
 
-**TEST-005 — Docker is using the wrong startup command**
-The Docker container starts the app in a way that skips the observability/tracing setup. This means there are no performance traces in production, making it harder to detect attacks or diagnose problems. Not a direct security hole but weakens your defenses.
-*Status: Confirmed issue (found in code)*
-
-**TEST-006 — Token permission checks can be silently skipped**
-The app checks whether your GitHub token has the right permissions before allowing write actions. But if GitHub doesn't tell the app what permissions the token has (which can happen with certain token types), the check passes automatically. The GitHub API would still block unauthorized actions, but it's a false sense of security.
+**TEST-011 — OAuth login flow manipulation**
+Could an attacker tamper with the GitHub login process to hijack your account or log you in as someone else? The code uses random unpredictable values and they appear to be used correctly, but we want to test whether the login state can be replayed after it's been used once.
 *Status: Not yet tested*
 
-**TEST-007 — Health check pages reveal config details**
-The `/healthz` and `/readyz` pages (used by Kubernetes to check if the app is running) are publicly accessible without login and show things like what session store is being used and whether secure cookies are enabled. Not dangerous on its own but useful for reconnaissance.
-*Status: Not yet tested*
-
-**TEST-008 — Memory could fill up with enough requests**
-The app caches data in memory to speed things up, but the cache has no size limit. A logged-in user hitting many different pull requests could slowly fill up the server's memory. Low risk in practice but worth fixing.
-*Status: Not yet tested*
-
-**TEST-009 — A future developer could accidentally introduce XSS**
-The code that renders PR body text is safe right now, but it's only safe because of a non-obvious ordering of operations. If someone reorganizes that code later without understanding why the order matters, they could accidentally introduce a cross-site scripting vulnerability.
-*Status: Not yet tested — currently safe*
-
-**TEST-015 — What happens with weird pull request numbers?**
-The app validates PR numbers but we want to confirm it handles garbage input (negative numbers, strings, huge numbers, special characters) without crashing or doing something unexpected.
-*Status: Not yet tested*
-
-**TEST-016 — CSRF tokens fall back to a known default secret**
-If the app is started without the required security secret configured, the CSRF token system falls back to a hardcoded default value that an attacker would know. Normally the app won't start without the secret, so this is unreachable in a correct setup — but it should be made impossible rather than just unlikely.
+**TEST-013 — Could your GitHub token leak out of the app?**
+Your GitHub token is stored server-side and never sent to the browser — that's what the code says. We want to confirm this is true in practice by checking every API response and error message for any trace of the token.
 *Status: Not yet tested*
 
 **TEST-017 — Is Redis (the session store) locked down?**
 In the Kubernetes deployment, sessions are stored in Redis. If Redis is accessible without a password or from outside the cluster, an attacker could read or forge sessions. *(Phase 2 test)*
 *Status: Not yet tested*
 
+**TEST-019 — How does the GitHub OAuth secret get into the server?**
+The app needs a GitHub OAuth client secret to work. We need to confirm it's stored securely, injected correctly, and doesn't appear in logs or environment dumps. *(Phase 2 test)*
+*Status: Not yet tested*
+
+**TEST-020 — Bypassing the allowed users list**
+The app restricts who can log in to specific GitHub usernames. Can this be bypassed via capitalization tricks, whitespace, or other username variants? Static analysis suggests it's properly handled but we want to confirm.
+*Status: Not yet tested*
+
+**TEST-025 — Forging the pre-authentication headers to bypass the workforce gate**
+The new pre-auth feature relies on headers set by a trusted proxy (like oauth2-proxy). If someone can send requests directly to the app without going through that proxy, they can forge those headers and bypass the workforce identity check entirely. Whether this is possible depends on how the network is set up. *(Phase 2+ test)*
+*Status: Not yet tested*
+
+---
+
+### Medium Priority
+
+**TEST-001 — Anyone can read the app's internal stats**
+The `/metrics` page has no login required. Anyone who can reach the server can see request rates, GitHub operation counts, and app version.
+*Status: Not yet tested*
+
+**TEST-002 — Error messages are too detailed**
+When something goes wrong loading the dashboard, the app shows the full technical error including internal file paths. Only logged-in users see this but it gives away more than necessary.
+*Status: Not yet tested*
+
+**TEST-003 — CSRF protection has an off switch**
+If the server is misconfigured (missing a specific environment variable), the origin-checking part of CSRF protection silently turns off. Exploitable only on misconfigured deployments.
+*Status: Not yet tested*
+
+**TEST-007 — Health check pages reveal config details**
+The `/healthz` and `/readyz` pages are publicly accessible and show session store type, secure cookie status, auth mode, and now also the exact names of the preauth headers the proxy is expected to set — which would tell an attacker exactly which headers to forge.
+*Status: Not yet tested*
+
+**TEST-010 — Session fixation**
+Could an attacker plant a session ID before login so they know it after you log in? The code regenerates the session on login which should prevent this, but we haven't confirmed it dynamically.
+*Status: Not yet tested*
+
+**TEST-014 — Bypassing rate limits by faking your IP address**
+The app limits login attempts per IP. If you can fake your IP in a header, you might be able to reset that counter. Whether this works depends on how the server is configured.
+*Status: Not yet tested*
+
 **TEST-018 — Is HTTPS enforced end-to-end?**
-The app's security features (secure cookies, etc.) only work properly over HTTPS. We need to confirm the Kubernetes ingress forces HTTPS and that there's no way to access the app over plain HTTP. *(Phase 2 test)*
+The app's security features only work properly over HTTPS. We need to confirm the Kubernetes ingress forces HTTPS and that there's no way to access the app over plain HTTP. *(Phase 2 test)*
 *Status: Not yet tested*
 
 **TEST-021 — Is the "private" work URL actually private?**
-The plan is to deploy at a URL that won't be shared until it's been tested. But "secret URL" isn't real security. We need to check: is it behind a VPN? Is it on a private network? What happens if someone guesses or discovers the URL? *(Phase 3 test)*
+The Phase 3 deployment plans a URL that won't be shared until tested. "Secret URL" isn't real security — we need to check if it can be discovered via certificate transparency logs, DNS, or GitHub OAuth app settings. *(Phase 3 test)*
+*Status: Not yet tested*
+
+**TEST-022 — Empty repo allowlist accidentally allows everything**
+If you deploy without specifying which repositories are allowed, the app allows access to *all* repositories in the configured org. This is the intended default behavior, but operators might assume "empty = nothing allowed" — the opposite. Not a bug, but a dangerous misconfiguration risk.
+*Status: Confirmed behavior — documentation/warning needed*
+
+**TEST-024 — Sneaking through the group check via header formatting**
+The preauth group check parses groups from a header using commas, spaces, and semicolons as separators. In theory, unusual formatting or encoding in the header value could cause unexpected parsing. The real protection is ensuring only the trusted proxy can set this header.
+*Status: Not yet tested*
+
+**TEST-026 — Empty group allowlist accidentally allows all workforce users**
+Same pattern as TEST-022: if you set `PREAUTH_MODE=trusted-header` but leave `PREAUTH_ALLOWED_GROUPS` empty, the group check passes for any authenticated workforce user. Operators who expect group-level restriction won't get it without explicitly setting this.
+*Status: Confirmed behavior — documentation/warning needed*
+
+---
+
+### Low Priority
+
+**TEST-004 — The app runs as root inside Docker**
+The Docker container runs as the root user. Easy to fix with one line. Makes other vulnerabilities worse if exploited.
+*Status: Confirmed issue (found in code), not yet exploited*
+
+**TEST-005 — Docker is using the wrong startup command**
+The Docker container starts the app in a way that skips the observability/tracing setup. No direct security impact but reduces your ability to detect attacks.
+*Status: Confirmed issue (found in code)*
+
+**TEST-006 — Token permission checks can be silently skipped**
+If GitHub doesn't return permission scope headers (which can happen with certain token types), the app's scope check passes automatically. GitHub's API still enforces permissions, but it's a false sense of security at the app layer.
+*Status: Not yet tested*
+
+**TEST-008 — Memory could fill up with enough requests**
+The app caches data in memory with no size limit. A logged-in user hitting many different PRs could slowly fill server memory. Low risk in practice.
+*Status: Not yet tested*
+
+**TEST-009 — A future developer could accidentally introduce XSS**
+The code that renders PR body text is safe right now, but only because of a non-obvious ordering. A future refactor could accidentally break it.
+*Status: Not yet tested — currently safe*
+
+**TEST-015 — What happens with weird pull request numbers?**
+The app validates PR numbers but we want to confirm it handles garbage input (negative numbers, strings, huge numbers) without crashing.
+*Status: Not yet tested*
+
+**TEST-016 — CSRF tokens fall back to a known default secret**
+If the app is started without the required security secret, CSRF tokens would be signed with a known hardcoded value. The app normally won't start without the secret, so this is unreachable in practice — but it should be impossible rather than just unlikely.
+*Status: Not yet tested*
+
+**TEST-023 — Malformed values in the access control allowlists**
+What happens if someone puts path-traversal sequences, regex characters, or very long strings in the `ALLOWED_GITHUB_USERS` or related environment variables? Static analysis suggests it uses exact string matching (no regex), so it should be safe, but we want to confirm.
 *Status: Not yet tested*
 
 ---
@@ -149,9 +183,9 @@ The plan is to deploy at a URL that won't be shared until it's been tested. But 
 
 | Phase | When | Main Security Concerns |
 |---|---|---|
-| Phase 1 | Local Node.js | Logic bugs, auth flow, CSRF config |
-| Phase 2 | Local Kubernetes | Infrastructure, Redis, HTTPS, Docker root |
-| Phase 3 | Private work endpoint | Real-world exposure, rate limits, allowlist |
+| Phase 1 | Local Node.js | Logic bugs, auth flow, CSRF config, allowlist behavior |
+| Phase 2 | Local Kubernetes | Redis security, HTTPS, Docker root, preauth header forgery, secret injection |
+| Phase 3 | Private work endpoint | Real-world exposure, rate limits, VPN/network restriction, preauth proxy trust |
 
 ---
 

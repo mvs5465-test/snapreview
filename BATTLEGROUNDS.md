@@ -100,6 +100,16 @@ The following security controls were found to be correctly implemented and shoul
 | TEST-014 | Rate limit bypass via `X-Forwarded-For` spoofing | Rate Limiting | Medium | Planned |
 | TEST-015 | Malformed PR number input (type confusion, large ints, strings) | Injection | Low | Planned |
 | TEST-016 | Hardcoded fallback CSRF secret reachable without `SESSION_SECRET` | CSRF | Low | Planned |
+| TEST-017 | Redis session store exposed without auth | Session Management | High | Planned |
+| TEST-018 | Ingress forces HTTPS / HSTS | Infrastructure | Medium | Planned |
+| TEST-019 | GitHub OAuth client secret exposure path | Token Exfiltration | High | Planned |
+| TEST-020 | `ALLOWED_GITHUB_USERS` allowlist bypass | Authorization | High | Planned |
+| TEST-021 | Private URL discovery / enumeration | Information Disclosure | Medium | Planned |
+| TEST-022 | `ALLOWED_GITHUB_REPOSITORIES` empty = allow all repos | Authorization | Medium | Planned |
+| TEST-023 | Malformed allowlist inputs in access control | Injection | Low | Planned |
+| TEST-024 | Preauth group bypass via header delimiter injection | Authorization | Medium | Planned |
+| TEST-025 | Preauth header forgery via direct app access (bypass proxy) | Authentication | High | Planned |
+| TEST-026 | `PREAUTH_ALLOWED_GROUPS` empty = allow all authenticated identities | Authorization | Medium | Planned |
 
 ---
 
@@ -671,4 +681,336 @@ Defense-in-depth fix. The real guard is the `SESSION_SECRET` startup check, but 
 
 ---
 
-*End of initial findings. New test entries to be appended below as testing proceeds.*
+*End of initial findings. New test entries appended below as features are added.*
+
+---
+
+## TEST-017: Redis Session Store Exposed Without Auth
+
+**Category:** Session Management
+**Severity (predicted):** High
+**Status:** Planned
+**Tested:** not yet
+
+### Hypothesis
+In Phase 2 (k8s deployment), Redis is the production session store. If Redis is reachable without a password or accessible from outside the cluster, an attacker can enumerate or forge session records, effectively hijacking any active user session and obtaining their GitHub token.
+
+### Attack Vector
+1. From inside the cluster: `redis-cli -h <redis-service> ping` — does it respond without auth?
+2. From outside the cluster: attempt to reach Redis port (6379) via the cluster's external IP or NodePort.
+3. If accessible: `redis-cli KEYS "*"` to enumerate sessions; `redis-cli GET <session-key>` to read a session.
+
+### Evidence
+N/A
+
+### Result
+**Vulnerable:** Unknown
+
+### Remediation
+Ensure Redis is deployed with `requirepass` set and a strong password. Confirm Redis service is `ClusterIP` only (not `NodePort` or `LoadBalancer`). Add a Kubernetes NetworkPolicy restricting Redis access to only the SnapReview pod(s).
+
+### Notes
+Phase 2 test. Related to BACK-002. The `REDIS_URL` is injected from a k8s Secret — confirm the password is actually set in that secret and not an empty string.
+
+---
+
+## TEST-018: HTTPS Enforced at Ingress
+
+**Category:** Infrastructure
+**Severity (predicted):** Medium
+**Status:** Planned
+**Tested:** not yet
+
+### Hypothesis
+The app's security depends on TLS for cookie security (`Secure` flag), token confidentiality in transit, and HSTS. If the ingress does not enforce HTTPS (redirect HTTP → HTTPS) or if HSTS is not set, an attacker on the network can intercept session cookies in plaintext.
+
+### Attack Vector
+1. Attempt `http://<app-host>/` — does it redirect to HTTPS or serve content over HTTP?
+2. Inspect response headers for `Strict-Transport-Security`.
+3. If HTTP is served: capture traffic with a MITM proxy, look for `Set-Cookie` headers with session/CSRF tokens.
+
+### Evidence
+N/A
+
+### Result
+**Vulnerable:** Unknown
+
+### Remediation
+Configure ingress to redirect HTTP → HTTPS (301). Add `Strict-Transport-Security: max-age=31536000; includeSubDomains` to responses. Confirm `SESSION_COOKIE_SECURE=true` in Helm values (already the default).
+
+### Notes
+Phase 2+ test. TLS termination is a deployment assumption documented in SECURITY.md — this test validates that assumption is actually met.
+
+---
+
+## TEST-019: GitHub OAuth Client Secret Injection Path
+
+**Category:** Token Exfiltration
+**Severity (predicted):** High
+**Status:** Planned
+**Tested:** not yet
+
+### Hypothesis
+The GitHub OAuth client secret (`GITHUB_CLIENT_SECRET`) is required to exchange authorization codes for access tokens. If this secret leaks, an attacker can exchange any valid authorization code obtained via phishing or other means. In Phase 2, this secret is injected via a k8s Secret — we need to confirm the injection path is secure.
+
+### Attack Vector
+1. Inspect the running pod: `kubectl exec <pod> -- env | grep SECRET` — is the secret visible in the environment?
+2. Check if the secret appears in pod logs, startup logs, or error messages.
+3. Verify the k8s Secret is not readable by unauthorized service accounts: `kubectl auth can-i get secret/<secret-name> --as=system:serviceaccount:default:default`.
+4. Confirm the secret is not committed to any values file or configmap.
+
+### Evidence
+N/A
+
+### Result
+**Vulnerable:** Unknown
+
+### Remediation
+Confirm: secret is stored in a k8s Secret (not a ConfigMap), injected as env var (not a log-visible value), RBAC restricts secret access to only the SnapReview service account, and the secret is not in any Git-tracked file.
+
+### Notes
+Phase 2+ test. The Helm chart correctly uses `secretKeyRef` — this test validates the operational reality matches the template.
+
+---
+
+## TEST-020: `ALLOWED_GITHUB_USERS` Allowlist Bypass
+
+**Category:** Authorization
+**Severity (predicted):** High
+**Status:** Planned
+**Tested:** not yet
+
+### Hypothesis
+The `ALLOWED_GITHUB_USERS` allowlist uses case-insensitive comparison (normalized to lowercase in `src/access-control.js`). Even so, there may be edge cases: Unicode normalization differences, whitespace in usernames, null/empty entries, or behavior when the allowlist env var has trailing commas or spaces.
+
+### Attack Vector
+1. Configure allowlist as `alice,bob`.
+2. Attempt login with: `Alice`, `ALICE`, `alice ` (trailing space), `alice\x00` (null byte), ` alice` (leading space).
+3. Check if any variant is accepted despite not being a clean lowercase match.
+4. Try an empty string as a username if the OAuth provider can be coerced.
+
+### Evidence
+N/A
+
+### Result
+**Vulnerable:** Unknown (expected: No — `.trim().toLowerCase()` applied throughout)
+
+### Remediation
+Add tests for whitespace-padded and empty-string entries in `test/access-control.test.js`. Confirm `.filter(Boolean)` removes empty entries after splitting.
+
+### Notes
+Static analysis shows `trim().toLowerCase()` and `filter(Boolean)` throughout — expected to be safe. Test is a confirmation exercise.
+
+---
+
+## TEST-021: Private URL Discovery / Enumeration
+
+**Category:** Information Disclosure
+**Severity (predicted):** Medium
+**Status:** Planned
+**Tested:** not yet
+
+### Hypothesis
+Phase 3 deployment is planned at a "private" work endpoint not shared until tested. Security through obscurity is not a security control. If the URL can be discovered (DNS enumeration, certificate transparency logs, Shodan, referrer headers from GitHub, etc.), the app is exposed to anyone who finds it.
+
+### Attack Vector
+1. Search certificate transparency logs (e.g. crt.sh) for the domain.
+2. Check if the domain appears in DNS brute-force wordlists.
+3. Check GitHub OAuth app settings — the callback URL is registered with GitHub and may be visible.
+4. Check browser referrer headers — does the app appear in referrers on GitHub PR pages?
+
+### Evidence
+N/A
+
+### Result
+**Vulnerable:** Unknown
+
+### Remediation
+Treat the private URL as a weak secondary control only. Primary protection must be: VPN/network restriction, `ALLOWED_GITHUB_USERS` allowlist, and preauth group restrictions. The app should be safe even if the URL is discovered.
+
+### Notes
+Phase 3 test. Related to the broader "private endpoint" threat model discussed in AGENTS.md.
+
+---
+
+## TEST-022: `ALLOWED_GITHUB_REPOSITORIES` Empty = Allow All Repos (Permissive Default)
+
+**Category:** Authorization
+**Severity (predicted):** Medium
+**Status:** Planned
+**Tested:** not yet
+
+### Hypothesis
+`src/access-control.js` line 62-64: when `allowedGithubRepositories.size === 0`, `isRepositoryAllowed` returns `true` for any repo within an allowed org. This is the default (Helm values default to `""`). Operators deploying from defaults may assume "empty = no repos allowed" — the opposite of actual behavior.
+
+### Attack Vector
+1. Deploy with `ALLOWED_GITHUB_REPOSITORIES=""` (the default).
+2. Access PR data for any repo in the configured org.
+3. Observe: all repos in the org are accessible, not just specific ones.
+4. This is correct behavior per the design, but a misconfiguration risk if operators don't read the docs.
+
+### Evidence
+```js
+// src/access-control.js
+if (allowedRepositories.size === 0) {
+  return isOrgAllowed(repoOrg, allowedOrgs); // allow all repos in org
+}
+```
+
+### Result
+**Vulnerable:** No — this is intended behavior. Risk is misconfiguration/misunderstanding.
+
+### Remediation
+Add a clear warning comment in `chart/values.yaml` next to `ALLOWED_GITHUB_REPOSITORIES`: "Empty means ALL repositories in allowed orgs are accessible. Set explicit repo names to restrict further." Add to BACK-023.
+
+### Notes
+Same footgun pattern as `PREAUTH_ALLOWED_GROUPS` (TEST-026). Both default to permissive when empty.
+
+---
+
+## TEST-023: Malformed Allowlist Inputs in Access Control
+
+**Category:** Injection
+**Severity (predicted):** Low
+**Status:** Planned
+**Tested:** not yet
+
+### Hypothesis
+`src/access-control.js` parses `ALLOWED_GITHUB_USERS`, `ALLOWED_GITHUB_ORGS`, and `ALLOWED_GITHUB_REPOSITORIES` from env var strings. Malformed or adversarial values (null, undefined, path-traversal sequences, very long strings, regex special characters) could cause unexpected behavior in the parsing or matching logic.
+
+### Attack Vector
+Test the following as env var values:
+- `null`, `undefined` (as literal strings)
+- `../evil-org` (path traversal in org name)
+- `org/../../etc/passwd` (path traversal in repo name)
+- A 10,000-character string
+- Values with regex special characters: `.*`, `[a-z]+`, `^admin$`
+- `"org/*"` (wildcard — does it match all repos?)
+
+### Evidence
+N/A
+
+### Result
+**Vulnerable:** Unknown (expected: No — values are used as Set members for exact match, not regex)
+
+### Remediation
+Confirm allowlist matching uses `Set.has()` (exact string match) not regex. Add explicit tests for adversarial inputs in `test/access-control.test.js`.
+
+### Notes
+Static analysis shows Set-based exact matching throughout — expected to be safe. Test is a confirmation exercise.
+
+---
+
+## TEST-024: Preauth Group Bypass via Header Delimiter Injection
+
+**Category:** Authorization
+**Severity (predicted):** Medium
+**Status:** Planned
+**Tested:** not yet
+
+### Hypothesis
+PR #14 adds group-based preauth via `PREAUTH_ALLOWED_GROUPS`. Groups in the header are parsed by splitting on `,`, `\s`, and `;` delimiters. If an attacker can control or inject delimiter characters into the groups header value, they might be able to smuggle an allowed group name into a header that contains only disallowed groups.
+
+### Attack Vector
+Suppose allowed groups = `["platform-admins"]`.
+
+1. Send `x-auth-request-groups: developers,platform-admins` — should pass (legitimate).
+2. Send `x-auth-request-groups: developers%2Cplatform-admins` — URL-encoded comma. Is it decoded before parsing?
+3. Send `x-auth-request-groups: developers platform-admins` — space-delimited. The parser splits on `\s` — should pass. Is this intended?
+4. Send `x-auth-request-groups: developers;platform-admins` — semicolon. Parser splits on `;` — should pass. Is this intended?
+5. Send `x-auth-request-groups: "developers,platform-admins"` — quoted string. Are quotes stripped?
+
+### Evidence
+```js
+// src/preauth.js
+function parseGroups(value) {
+  return String(value || "")
+    .split(/[,\s;]+/)   // splits on comma, whitespace, semicolon
+    .map(...)
+    .filter(Boolean);
+}
+```
+
+### Result
+**Vulnerable:** Unknown
+
+### Remediation
+Confirm the ingress/proxy controls what goes into the groups header — the app should trust the proxy to set well-formed values. If URL-encoded values are possible, add decoding before parsing. Document which delimiter formats the proxy actually uses.
+
+### Notes
+Related to TEST-025. The real defense is ensuring only the trusted proxy can set this header.
+
+---
+
+## TEST-025: Preauth Header Forgery (Direct App Access Bypassing Proxy)
+
+**Category:** Authentication
+**Severity (predicted):** High
+**Status:** Planned
+**Tested:** not yet
+
+### Hypothesis
+The entire preauth layer (Layer 2) is only as strong as the network boundary around the app. If the app is directly reachable without going through the oauth2-proxy/ingress, an attacker can forge `x-auth-request-user: alice` and `x-auth-request-groups: platform-admins` and pass both preauth gates. There is no signature or cryptographic proof that the header came from a trusted proxy.
+
+### Attack Vector
+1. Identify if the app has any directly-reachable endpoint outside the ingress (NodePort, LoadBalancer, direct pod IP via VPN, etc.).
+2. Send a request directly to the app with forged preauth headers:
+   ```
+   GET / HTTP/1.1
+   Host: <app-host>
+   x-auth-request-user: alice
+   x-auth-request-groups: platform-admins
+   ```
+3. If the preauth gate passes, attempt to reach the GitHub OAuth login flow.
+4. GitHub OAuth still requires completing the full OAuth flow as a real GitHub user — so preauth forgery alone doesn't grant full access, but it bypasses Layer 2 entirely.
+
+### Evidence
+N/A
+
+### Result
+**Vulnerable:** Unknown — depends on network topology
+
+### Remediation
+In Phase 2/3: ensure the app's Kubernetes Service is `ClusterIP` only (not exposed externally). Use a NetworkPolicy to allow inbound traffic only from the ingress controller pod. In Phase 3: ensure the VPN endpoint routes through the proxy before reaching the app. Consider adding an `INGRESS_SHARED_SECRET` header that the proxy sets and the app validates — cryptographic proof the request came from the trusted proxy.
+
+### Notes
+This is the most critical preauth test. Even if everything else is correct, direct app reachability nullifies Layer 2. Phase 2+ test.
+
+---
+
+## TEST-026: `PREAUTH_ALLOWED_GROUPS` Empty = Allow All Authenticated Identities (Permissive Default)
+
+**Category:** Authorization
+**Severity (predicted):** Medium
+**Status:** Planned
+**Tested:** not yet
+
+### Hypothesis
+`src/preauth.js` line 78-80: when `config.allowedGroups.size === 0`, `isPreauthGroupAllowed` returns `true` unconditionally (any authenticated identity passes). The default `PREAUTH_ALLOWED_GROUPS=""`. Operators enabling `PREAUTH_MODE=trusted-header` without setting `PREAUTH_ALLOWED_GROUPS` may assume they have group-level restriction when they do not.
+
+### Attack Vector
+1. Deploy with `PREAUTH_MODE=trusted-header` and `PREAUTH_ALLOWED_GROUPS=""` (the default).
+2. Send a request with a valid identity header but no groups header.
+3. Observe: the group check passes, only the identity check gates access.
+4. Any workforce user with a valid identity header can access the app regardless of their group membership.
+
+### Evidence
+```js
+// src/preauth.js
+if (!config.allowedGroups.size) {
+  return true; // no group restriction configured — allow all
+}
+```
+
+### Result
+**Vulnerable:** No — this is intended behavior. Risk is misconfiguration/misunderstanding.
+
+### Remediation
+Add a clear comment/warning in `chart/values.yaml` next to `PREAUTH_ALLOWED_GROUPS`: "Empty means ALL authenticated workforce identities are allowed through the group gate. Set explicit group names to restrict further." Log a startup warning if `PREAUTH_MODE=trusted-header` but `PREAUTH_ALLOWED_GROUPS` is empty.
+
+### Notes
+Same pattern as TEST-022 (`ALLOWED_GITHUB_REPOSITORIES` empty = allow all). Both are permissive defaults that may surprise operators. BACK-026.
+
+---
+
+*Further test entries to be appended as testing proceeds.*

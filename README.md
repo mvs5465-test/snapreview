@@ -13,6 +13,7 @@ The app loads local secrets from `~/.secrets/snapreview.json` or `~/.secrets/sna
 
 Production deployments are expected to run behind HTTPS with OAuth enabled. The current chart defaults assume proxy-terminated TLS, secure cookies, and Redis-backed sessions.
 Access is deny-by-default until `ALLOWED_GITHUB_USERS` is configured with explicit GitHub logins.
+Repository access can be narrowed further with `ALLOWED_GITHUB_ORGS` and `ALLOWED_GITHUB_REPOSITORIES`.
 
 ## Core Endpoints
 
