@@ -666,15 +666,6 @@
   gap: 0;
   align-items: stretch;
   min-height: 26px;
-  border-top: 1px solid rgba(208, 215, 222, 0.22);
-}
-
-:root[data-theme="dark"] .patch-line {
-  border-top-color: rgba(48, 54, 61, 0.35);
-}
-
-.patch-line:first-child {
-  border-top: 0;
 }
 
 .patch-hunk {
