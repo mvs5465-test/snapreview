@@ -31,16 +31,29 @@
   - `GITHUB_CLIENT_SECRET`
   - `SESSION_SECRET`
   - `APP_BASE_URL`
+- Production mode defaults to OAuth-only. Shared-token production is blocked unless `ALLOW_SHARED_TOKEN_IN_PRODUCTION=true` is set explicitly.
+- Production OAuth deployments are expected to use `SESSION_STORE=redis` with `REDIS_URL`.
 - Observability knobs:
   - `LOG_LEVEL`
   - `OTEL_SERVICE_NAME`
   - `OTEL_EXPORTER_OTLP_ENDPOINT`
   - `OTEL_RESOURCE_ATTRIBUTES`
   - `CACHE_TTL_MS`
+- Session knobs:
+  - `SESSION_STORE`
+  - `SESSION_TTL_SECONDS`
+  - `SESSION_COOKIE_SECURE`
+  - `SESSION_COOKIE_DOMAIN`
+  - `SESSION_COOKIE_NAME`
+  - `TRUST_PROXY`
+  - `REDIS_URL`
+  - `SESSION_STORE_PREFIX`
 
 ## Working Notes
 - Use `apply_patch` for manual edits.
 - Prefer incremental PRs. The current security/production hardening path starts with observability and auditability before session-store and CSRF work.
+- `PLAN.md` is the repo-local implementation backlog for open in-repo TODO items.
+- For the planned work deployment behind an Istio VirtualService and Route 53 hostname on a VPN-only endpoint, keep proxy trust and secure-cookie behavior aligned with TLS termination instead of assuming direct app-facing HTTPS.
 - If you touch observability code, verify:
   - app boot still works with no OTLP endpoint configured
   - `/metrics`, `/livez`, `/readyz`, and `/healthz` all respond
