@@ -91,6 +91,23 @@
       .replaceAll('"', "&quot;");
   }
 
+  function safeExternalUrl(value, fallback = "#") {
+    if (!value) {
+      return fallback;
+    }
+
+    try {
+      const parsed = new URL(String(value), window.location.origin);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.toString();
+      }
+    } catch {
+      return fallback;
+    }
+
+    return fallback;
+  }
+
   function csrfHeaders(extraHeaders = {}) {
     return {
       ...extraHeaders,
@@ -616,7 +633,7 @@
         .replace(/`([^`]+)`/g, "<code>$1</code>")
         .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
         .replace(/\*([^*]+)\*/g, "<em>$1</em>")
-        .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, url) => `<a href="${escapeHtml(safeExternalUrl(url))}" target="_blank" rel="noreferrer">${label}</a>`);
     }
 
     const blocks = [];
@@ -787,7 +804,7 @@
     return `<article class="inline-comment-card">
       <div class="inline-comment-header">
         <div class="inline-comment-author">
-          ${comment.authorAvatarUrl ? `<img class="inline-comment-avatar" src="${escapeHtml(comment.authorAvatarUrl)}" alt="" />` : ""}
+          ${comment.authorAvatarUrl ? `<img class="inline-comment-avatar" src="${escapeHtml(safeExternalUrl(comment.authorAvatarUrl, ""))}" alt="" />` : ""}
           <strong>${escapeHtml(comment.author)}</strong>
           ${comment.pending ? '<span class="inline-comment-pending-badge">Pending</span>' : ""}
         </div>
@@ -1041,7 +1058,7 @@
               <span>${escapeHtml(item.label)}</span>
             </span>
             <div class="inline-comment-author">
-              ${item.authorAvatarUrl ? `<img class="inline-comment-avatar" src="${escapeHtml(item.authorAvatarUrl)}" alt="" />` : ""}
+              ${item.authorAvatarUrl ? `<img class="inline-comment-avatar" src="${escapeHtml(safeExternalUrl(item.authorAvatarUrl, ""))}" alt="" />` : ""}
               <strong>${escapeHtml(item.author)}</strong>
             </div>
           </div>
@@ -1102,7 +1119,7 @@
         <section class="workspace-card workspace-header-card">
           <div class="workspace-header-top">
             <div>
-              <h2><a class="pr-title-link" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer">${escapeHtml(pr.title)} <span class="octicon external-link-icon">${iconSvg.external}</span></a></h2>
+              <h2><a class="pr-title-link" href="${escapeHtml(safeExternalUrl(pr.url))}" target="_blank" rel="noreferrer">${escapeHtml(pr.title)} <span class="octicon external-link-icon">${iconSvg.external}</span></a></h2>
               <p class="workspace-header-subline">
                 <strong>${escapeHtml(pr.author)}</strong> opened this in <strong>${escapeHtml(pr.repo)}</strong> and last updated it ${escapeHtml(formatLastActivity(pr.updatedAt, pr.idleDays))}
               </p>

@@ -1,0 +1,136 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { PassThrough } from "node:stream";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { buildClientSessionState } from "../src/client-state.js";
+import { buildLogger } from "../src/logger.js";
+
+const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+
+test("client session state omits the raw github access token", () => {
+  const req = {
+    csrfToken: "csrf-token",
+    session: {
+      githubAuth: {
+        accessToken: "gho_secret_token",
+        viewer: {
+          login: "alice",
+          profileUrl: "https://github.com/alice"
+        }
+      }
+    }
+  };
+
+  const payload = buildClientSessionState(req);
+  assert.deepEqual(payload, {
+    csrfToken: "csrf-token",
+    viewer: {
+      login: "alice",
+      profileUrl: "https://github.com/alice"
+    }
+  });
+  assert.equal(JSON.stringify(payload).includes("gho_secret_token"), false);
+});
+
+test("structured logs redact session access tokens", async () => {
+  const sink = new PassThrough();
+  let output = "";
+  sink.setEncoding("utf8");
+  sink.on("data", (chunk) => {
+    output += chunk;
+  });
+
+  const logger = buildLogger({ destination: sink });
+  logger.info({
+    session: {
+      githubAuth: {
+        accessToken: "gho_secret_token"
+      }
+    }
+  }, "token test");
+  logger.flush?.();
+  sink.end();
+  await once(sink, "end");
+
+  assert.equal(output.includes("gho_secret_token"), false);
+  assert.equal(output.includes("[redacted]"), true);
+});
+
+test("http responses do not echo configured secrets", async () => {
+  const port = 8192 + Math.floor(Math.random() * 200);
+  const env = {
+    ...process.env,
+    PORT: String(port),
+    GITHUB_ORG: "test",
+    GITHUB_CLIENT_ID: "client-id-for-test",
+    GITHUB_CLIENT_SECRET: "client-secret-for-test",
+    SESSION_SECRET: "session-secret-for-test",
+    APP_BASE_URL: `http://127.0.0.1:${port}`,
+    LOG_LEVEL: "error"
+  };
+
+  const child = spawn(process.execPath, [join(repoRoot, "src/bootstrap.js")], {
+    cwd: repoRoot,
+    env,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  const stopChild = async () => {
+    if (child.exitCode != null) {
+      return;
+    }
+
+    child.kill("SIGTERM");
+    const exited = await Promise.race([
+      once(child, "exit").then(() => true).catch(() => false),
+      new Promise((resolve) => setTimeout(() => resolve(false), 2000))
+    ]);
+    if (!exited && child.exitCode == null) {
+      child.kill("SIGKILL");
+      await once(child, "exit").catch(() => {});
+    }
+  };
+
+  try {
+    await waitForServer(`http://127.0.0.1:${port}/livez`);
+
+    const [loginRes, healthRes] = await Promise.all([
+      fetch(`http://127.0.0.1:${port}/login`),
+      fetch(`http://127.0.0.1:${port}/readyz`)
+    ]);
+    const [loginBody, healthBody] = await Promise.all([
+      loginRes.text(),
+      healthRes.text()
+    ]);
+    const csp = loginRes.headers.get("content-security-policy") || "";
+
+    for (const secret of [env.GITHUB_CLIENT_SECRET, env.SESSION_SECRET]) {
+      assert.equal(loginBody.includes(secret), false);
+      assert.equal(healthBody.includes(secret), false);
+    }
+    assert.equal(csp.includes("script-src 'self'"), true);
+    assert.equal(csp.includes("'unsafe-inline'"), false);
+  } finally {
+    await stopChild();
+  }
+});
+
+async function waitForServer(url, attempts = 30) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) {
+        return;
+      }
+    } catch {
+      // Retry until the server is ready.
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+
+  throw new Error(`Timed out waiting for ${url}`);
+}

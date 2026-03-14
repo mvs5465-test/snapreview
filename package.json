@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch src/bootstrap.js",
-    "start": "node src/bootstrap.js"
+    "start": "node src/bootstrap.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=20"

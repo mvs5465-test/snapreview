@@ -120,7 +120,21 @@ function rateLimitHandler(req, res) {
 }
 
 export const helmetMiddleware = helmet({
-  contentSecurityPolicy: false,
+  contentSecurityPolicy: {
+    useDefaults: true,
+    directives: {
+      "default-src": ["'self'"],
+      "script-src": ["'self'"],
+      "style-src": ["'self'"],
+      "img-src": ["'self'", "https:", "data:"],
+      "connect-src": ["'self'"],
+      "object-src": ["'none'"],
+      "base-uri": ["'self'"],
+      "form-action": ["'self'"],
+      "frame-ancestors": ["'none'"],
+      "upgrade-insecure-requests": isProduction ? [] : null
+    }
+  },
   crossOriginEmbedderPolicy: false,
   strictTransportSecurity: isProduction
     ? undefined

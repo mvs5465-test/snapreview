@@ -19,28 +19,32 @@ function activeTraceFields() {
   };
 }
 
-export const logger = pino({
-  level: process.env.LOG_LEVEL || "info",
-  timestamp: pino.stdTimeFunctions.isoTime,
-  mixin() {
-    return activeTraceFields();
-  },
-  base: {
-    service: serviceName,
-    version: appVersion,
-    environment: process.env.NODE_ENV || "development"
-  },
-  redact: {
-    paths: [
-      "req.headers.authorization",
-      "req.headers.cookie",
-      "github.accessToken",
-      "session.githubAuth.accessToken",
-      "body.client_secret"
-    ],
-    censor: "[redacted]"
-  }
-});
+export function buildLogger({ destination } = {}) {
+  return pino({
+    level: process.env.LOG_LEVEL || "info",
+    timestamp: pino.stdTimeFunctions.isoTime,
+    mixin() {
+      return activeTraceFields();
+    },
+    base: {
+      service: serviceName,
+      version: appVersion,
+      environment: process.env.NODE_ENV || "development"
+    },
+    redact: {
+      paths: [
+        "req.headers.authorization",
+        "req.headers.cookie",
+        "github.accessToken",
+        "session.githubAuth.accessToken",
+        "body.client_secret"
+      ],
+      censor: "[redacted]"
+    }
+  }, destination);
+}
+
+export const logger = buildLogger();
 
 export const requestLogger = pinoHttp({
   logger,
