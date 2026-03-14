@@ -12,6 +12,7 @@ npm run dev
 The app loads local secrets from `~/.secrets/snapreview.json` or `~/.secrets/snapreview.env` unless you override `SNAPREVIEW_SECRETS_FILE`.
 
 Production deployments are expected to run behind HTTPS with OAuth enabled. The current chart defaults assume proxy-terminated TLS, secure cookies, and Redis-backed sessions.
+Access is deny-by-default until `ALLOWED_GITHUB_USERS` is configured with explicit GitHub logins.
 
 ## Core Endpoints
 

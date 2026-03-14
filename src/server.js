@@ -16,6 +16,7 @@ import {
   submitInlinePullRequestComment,
   submitPullRequestReview
 } from "./github.js";
+import { hasConfiguredAllowedUsers, isViewerAllowed, parseAllowedGithubUsers } from "./access-control.js";
 import { auditLog, logger, requestLogger } from "./logger.js";
 import { applyClientSessionState } from "./client-state.js";
 import { metricsContentType, metricsMiddleware, renderMetrics } from "./metrics.js";
@@ -26,6 +27,7 @@ const app = express();
 const port = Number(process.env.PORT || 8080);
 const serverTracer = trace.getTracer("snapreview-server");
 const org = process.env.GITHUB_ORG;
+const allowedGithubUsers = parseAllowedGithubUsers();
 const configuredOrgs = (process.env.GITHUB_ORGS || org)
   .split(",")
   .map((value) => value.trim())
@@ -204,12 +206,14 @@ function hasServerGithubAccess() {
 
 function readinessHealth() {
   return {
-    ok: Boolean(org && hasServerGithubAccess() && sessionState.isReady()),
+    ok: Boolean(org && hasServerGithubAccess() && sessionState.isReady() && hasConfiguredAllowedUsers(allowedGithubUsers)),
     service: serviceName,
     version: appVersion,
     checks: {
       githubOrgConfigured: Boolean(org),
       githubAccessConfigured: hasServerGithubAccess(),
+      allowedUsersConfigured: hasConfiguredAllowedUsers(allowedGithubUsers),
+      allowedUsersCount: allowedGithubUsers.size,
       authMode: sessionState.authMode,
       sessionStoreType: sessionState.storeType,
       sessionStoreReady: sessionState.isReady(),
@@ -276,8 +280,41 @@ function mutationAuthorizationError(context, kind) {
   return null;
 }
 
+function denyAccess(req, res, { apiMessage = "Access denied.", pageMessage = "Access denied." } = {}) {
+  if (req.session) {
+    req.session.destroy(() => {
+      if (req.path.startsWith("/api/")) {
+        res.status(403).json({ error: apiMessage });
+        return;
+      }
+
+      res.status(403).send(pageMessage);
+    });
+    return;
+  }
+
+  if (req.path.startsWith("/api/")) {
+    res.status(403).json({ error: apiMessage });
+    return;
+  }
+
+  res.status(403).send(pageMessage);
+}
+
 function requireAuth(req, res, next) {
   if (req.session?.githubAuth?.accessToken) {
+    if (!isViewerAllowed(req.session.githubAuth?.viewer?.login, allowedGithubUsers)) {
+      auditLog(req, "access_denied", {
+        viewer: req.session.githubAuth?.viewer?.login || null,
+        reason: "viewer_not_allowlisted"
+      }, "failure");
+      denyAccess(req, res, {
+        apiMessage: "Your GitHub account is not allowed to use SnapReview.",
+        pageMessage: "Your GitHub account is not allowed to use SnapReview."
+      });
+      return;
+    }
+
     next();
     return;
   }
@@ -651,6 +688,15 @@ app.get("/auth/callback", loginRateLimiter, async (req, res) => {
 
       const viewer = await getAuthenticatedViewer(tokenJson.access_token);
       span.setAttribute("snapreview.viewer", viewer.login);
+      if (!isViewerAllowed(viewer.login, allowedGithubUsers)) {
+        auditLog(req, "oauth_login_denied", {
+          provider: provider.mode,
+          viewer: viewer.login,
+          reason: "viewer_not_allowlisted"
+        }, "failure");
+        res.status(403).send("Your GitHub account is not allowed to use SnapReview.");
+        return;
+      }
       const returnTo = req.session.returnTo || "/";
       await regenerateSession(req);
       req.session.githubAuth = {
