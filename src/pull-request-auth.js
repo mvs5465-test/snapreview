@@ -1,0 +1,107 @@
+const ADMIN_ONLY_MERGEABLE_STATES = new Set(["blocked", "behind", "unstable", "has_hooks"]);
+
+export function requiredWriteScopes(context) {
+  if (!context.repoPrivate) {
+    return ["public_repo", "repo"];
+  }
+
+  return ["repo"];
+}
+
+export function hasAnyScope(context, scopes) {
+  if (!Array.isArray(context.tokenScopes) || context.tokenScopes.length === 0) {
+    return true;
+  }
+
+  return scopes.some((scope) => context.tokenScopes.includes(scope));
+}
+
+export function getMergeAuthorization(context = {}) {
+  const mergeableState = String(context.mergeableState || "unknown");
+  const visible = context.state === "open" && !context.merged;
+  const standardMergeEnabled = Boolean(
+    visible &&
+    !context.draft &&
+    context.mergeable === true &&
+    mergeableState === "clean"
+  );
+  const adminMergeEnabled = Boolean(
+    context.viewerPermissions?.admin &&
+    visible &&
+    !context.draft &&
+    context.mergeable === true &&
+    ADMIN_ONLY_MERGEABLE_STATES.has(mergeableState)
+  );
+
+  return {
+    visible,
+    enabled: standardMergeEnabled || adminMergeEnabled,
+    adminMergeEnabled,
+    mergeableState
+  };
+}
+
+export function mutationAuthorizationError(context, kind) {
+  if (context.state !== "open" || context.merged) {
+    return {
+      status: 409,
+      message: "This pull request is no longer open."
+    };
+  }
+
+  if (!hasAnyScope(context, requiredWriteScopes(context))) {
+    return {
+      status: 403,
+      message: `Token is missing one of the required scopes: ${requiredWriteScopes(context).join(", ")}.`
+    };
+  }
+
+  if (kind === "merge" || kind === "close") {
+    if (!context.viewerPermissions?.canWrite) {
+      return {
+        status: 403,
+        message: "Your account does not have write access for this pull request."
+      };
+    }
+  } else if (!context.viewerPermissions?.pull) {
+    return {
+      status: 403,
+      message: "Your account does not have pull request access for this repository."
+    };
+  }
+
+  if (kind !== "merge") {
+    return null;
+  }
+
+  if (context.draft) {
+    return {
+      status: 409,
+      message: "Draft pull requests cannot be merged."
+    };
+  }
+
+  const mergeAuthorization = getMergeAuthorization(context);
+  if (mergeAuthorization.enabled) {
+    return null;
+  }
+
+  if (context.mergeable !== true) {
+    return {
+      status: 409,
+      message: "GitHub has not marked this pull request as mergeable yet."
+    };
+  }
+
+  if (ADMIN_ONLY_MERGEABLE_STATES.has(mergeAuthorization.mergeableState)) {
+    return {
+      status: 403,
+      message: "This pull request can only be merged by a repository admin right now."
+    };
+  }
+
+  return {
+    status: 409,
+    message: `GitHub reports this pull request is not mergeable in its current state (${mergeAuthorization.mergeableState}).`
+  };
+}

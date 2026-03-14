@@ -30,6 +30,7 @@ import { auditLog, logger, requestLogger } from "./logger.js";
 import { applyClientSessionState } from "./client-state.js";
 import { metricsContentType, metricsMiddleware, renderMetrics } from "./metrics.js";
 import { getPreauthConfig, hasPreauthIdentity, isPreauthBypassPath, isPreauthGroupAllowed, readPreauthIdentity } from "./preauth.js";
+import { mutationAuthorizationError } from "./pull-request-auth.js";
 import { attachCsrfToken, helmetMiddleware, loginRateLimiter, requireCsrf, requireTrustedOrigin, writeRateLimiter } from "./security.js";
 import { configureSession, regenerateSession, saveSession } from "./session.js";
 
@@ -246,61 +247,6 @@ function readinessHealth() {
     },
     timestamp: new Date().toISOString()
   };
-}
-
-function requiredWriteScopes(context) {
-  if (!context.repoPrivate) {
-    return ["public_repo", "repo"];
-  }
-
-  return ["repo"];
-}
-
-function hasAnyScope(context, scopes) {
-  if (!Array.isArray(context.tokenScopes) || context.tokenScopes.length === 0) {
-    return true;
-  }
-
-  return scopes.some((scope) => context.tokenScopes.includes(scope));
-}
-
-function mutationAuthorizationError(context, kind) {
-  if (context.state !== "open" || context.merged) {
-    return {
-      status: 409,
-      message: "This pull request is no longer open."
-    };
-  }
-
-  if (!hasAnyScope(context, requiredWriteScopes(context))) {
-    return {
-      status: 403,
-      message: `Token is missing one of the required scopes: ${requiredWriteScopes(context).join(", ")}.`
-    };
-  }
-
-  if (kind === "merge" || kind === "close") {
-    if (!context.viewerPermissions?.canWrite) {
-      return {
-        status: 403,
-        message: "Your account does not have write access for this pull request."
-      };
-    }
-  } else if (!context.viewerPermissions?.pull) {
-    return {
-      status: 403,
-      message: "Your account does not have pull request access for this repository."
-    };
-  }
-
-  if (kind === "merge" && context.draft) {
-    return {
-      status: 409,
-      message: "Draft pull requests cannot be merged."
-    };
-  }
-
-  return null;
 }
 
 function auditAuthorizationFailure(req, event, details, context) {
