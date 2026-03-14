@@ -10,12 +10,14 @@ import {
   getGithubProviderConfig,
   getPullRequestMetadataBatch,
   getPullRequestDetails,
+  getPullRequestWriteContext,
   mergePullRequest,
   submitInlinePullRequestComment,
   submitPullRequestReview
 } from "./github.js";
 import { auditLog, logger, requestLogger } from "./logger.js";
 import { metricsContentType, metricsMiddleware, renderMetrics } from "./metrics.js";
+import { attachCsrfToken, helmetMiddleware, loginRateLimiter, requireCsrf, requireTrustedOrigin, writeRateLimiter } from "./security.js";
 import { configureSession, regenerateSession, saveSession } from "./session.js";
 
 const app = express();
@@ -33,8 +35,11 @@ if (!org) {
 app.disable("x-powered-by");
 app.use(requestLogger);
 app.use(metricsMiddleware);
+app.use(helmetMiddleware);
 app.use(express.static("public"));
-app.use(express.json());
+app.use(express.json({
+  limit: process.env.REQUEST_BODY_LIMIT || "256kb"
+}));
 const provider = getGithubProviderConfig();
 const authEnv = {
   clientId: process.env.GITHUB_CLIENT_ID,
@@ -188,6 +193,61 @@ function readinessHealth() {
     },
     timestamp: new Date().toISOString()
   };
+}
+
+function requiredWriteScopes(context) {
+  if (!context.repoPrivate) {
+    return ["public_repo", "repo"];
+  }
+
+  return ["repo"];
+}
+
+function hasAnyScope(context, scopes) {
+  if (!Array.isArray(context.tokenScopes) || context.tokenScopes.length === 0) {
+    return true;
+  }
+
+  return scopes.some((scope) => context.tokenScopes.includes(scope));
+}
+
+function mutationAuthorizationError(context, kind) {
+  if (context.state !== "open" || context.merged) {
+    return {
+      status: 409,
+      message: "This pull request is no longer open."
+    };
+  }
+
+  if (!hasAnyScope(context, requiredWriteScopes(context))) {
+    return {
+      status: 403,
+      message: `Token is missing one of the required scopes: ${requiredWriteScopes(context).join(", ")}.`
+    };
+  }
+
+  if (kind === "merge" || kind === "close") {
+    if (!context.viewerPermissions?.canWrite) {
+      return {
+        status: 403,
+        message: "Your account does not have write access for this pull request."
+      };
+    }
+  } else if (!context.viewerPermissions?.pull) {
+    return {
+      status: 403,
+      message: "Your account does not have pull request access for this repository."
+    };
+  }
+
+  if (kind === "merge" && context.draft) {
+    return {
+      status: 409,
+      message: "Draft pull requests cannot be merged."
+    };
+  }
+
+  return null;
 }
 
 function requireAuth(req, res, next) {
@@ -528,6 +588,7 @@ async function loadData(req, res) {
     );
     const data = combineDashboards(dashboards, selectedOrg);
     data.orgOptions = availableOrgs;
+    data.csrfToken = req.csrfToken || null;
     if (authEnabled && req.session?.githubAuth?.viewer) {
       data.viewer = req.session.githubAuth.viewer;
     }
@@ -539,7 +600,7 @@ async function loadData(req, res) {
   }
 }
 
-app.get("/login", (req, res) => {
+app.get("/login", attachCsrfToken, (req, res) => {
   if (!authEnabled) {
     res.redirect("/");
     return;
@@ -553,7 +614,7 @@ app.get("/login", (req, res) => {
   res.send(renderLoginPage());
 });
 
-app.get("/auth/login", (req, res) => {
+app.get("/auth/login", loginRateLimiter, (req, res) => {
   if (!authEnabled) {
     res.redirect("/");
     return;
@@ -575,7 +636,7 @@ app.get("/auth/login", (req, res) => {
   res.redirect(`${oauthAuthorizeUrl()}?${params.toString()}`);
 });
 
-app.get("/auth/callback", async (req, res) => {
+app.get("/auth/callback", loginRateLimiter, async (req, res) => {
   if (!authEnabled) {
     res.redirect("/");
     return;
@@ -652,7 +713,7 @@ app.get("/logout", (req, res) => {
   });
 });
 
-app.get("/", requireAuth, async (req, res) => {
+app.get("/", requireAuth, attachCsrfToken, async (req, res) => {
   const data = await loadData(req, res);
   if (data) {
     res.send(renderPullRequests(data));
@@ -662,7 +723,7 @@ app.get("/", requireAuth, async (req, res) => {
 app.get("/repositories", (req, res) => res.redirect("/"));
 app.get("/misc", (req, res) => res.redirect("/"));
 
-app.get("/api/dashboard", requireAuth, async (req, res) => {
+app.get("/api/dashboard", requireAuth, attachCsrfToken, async (req, res) => {
   try {
     const accessToken = getAccessToken(req);
     const availableOrgs = await getAccessibleOrgs(accessToken, configuredOrgs);
@@ -681,6 +742,7 @@ app.get("/api/dashboard", requireAuth, async (req, res) => {
     res.json({
       ...data,
       orgOptions: availableOrgs,
+      csrfToken: req.csrfToken || null,
       viewer: authEnabled ? req.session?.githubAuth?.viewer || null : null,
       provider
     });
@@ -709,7 +771,7 @@ app.get("/api/pull-request-details", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/pull-request-metadata", requireAuth, async (req, res) => {
+app.post("/api/pull-request-metadata", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
   try {
     const accessToken = getAccessToken(req);
     const items = Array.isArray(req.body?.items) ? req.body.items : [];
@@ -721,7 +783,7 @@ app.post("/api/pull-request-metadata", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/pull-request-review", requireAuth, async (req, res) => {
+app.post("/api/pull-request-review", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
   const { repo, number, action, body, comments } = req.body || {};
   const pullNumber = Number(number);
   const allowedActions = new Set(["APPROVE", "REQUEST_CHANGES", "COMMENT"]);
@@ -747,6 +809,19 @@ app.post("/api/pull-request-review", requireAuth, async (req, res) => {
 
   try {
     const accessToken = getAccessToken(req);
+    const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
+    const authorizationError = mutationAuthorizationError(context, "review");
+    if (authorizationError) {
+      auditLog(req, "pull_request_review", {
+        repo,
+        pullNumber,
+        action,
+        error: authorizationError.message
+      }, "failure");
+      res.status(authorizationError.status).json({ error: authorizationError.message });
+      return;
+    }
+
     const result = await submitPullRequestReview(
       repo,
       pullNumber,
@@ -761,14 +836,20 @@ app.post("/api/pull-request-review", requireAuth, async (req, res) => {
       review: result
     });
   } catch (error) {
+    const status = error.status === 401 || error.status === 403 ? error.status : 500;
+    const message = error.status === 401
+      ? "GitHub authentication failed for this review action."
+      : error.status === 403
+        ? "GitHub denied this review action."
+        : error.message;
     req.log.error({ err: error, repo, pullNumber, action }, "pull request review failed");
     auditLog(req, "pull_request_review", {
       repo,
       pullNumber,
       action,
-      error: error.message
+      error: message
     }, "failure");
-    res.status(500).json({ error: error.message });
+    res.status(status).json({ error: message });
     return;
   }
 
@@ -780,7 +861,7 @@ app.post("/api/pull-request-review", requireAuth, async (req, res) => {
   });
 });
 
-app.post("/api/pull-request-inline-comment", requireAuth, async (req, res) => {
+app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
   const { repo, number, body, commitId, path, position, line, side } = req.body || {};
   const pullNumber = Number(number);
   const diffPosition = Number(position);
@@ -804,6 +885,19 @@ app.post("/api/pull-request-inline-comment", requireAuth, async (req, res) => {
 
   try {
     const accessToken = getAccessToken(req);
+    const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
+    const authorizationError = mutationAuthorizationError(context, "inline-comment");
+    if (authorizationError) {
+      auditLog(req, "pull_request_inline_comment", {
+        repo,
+        pullNumber,
+        path,
+        error: authorizationError.message
+      }, "failure");
+      res.status(authorizationError.status).json({ error: authorizationError.message });
+      return;
+    }
+
     const result = await submitInlinePullRequestComment(
       repo,
       pullNumber,
@@ -823,14 +917,20 @@ app.post("/api/pull-request-inline-comment", requireAuth, async (req, res) => {
       comment: result
     });
   } catch (error) {
+    const status = error.status === 401 || error.status === 403 ? error.status : 500;
+    const message = error.status === 401
+      ? "GitHub authentication failed for this inline comment."
+      : error.status === 403
+        ? "GitHub denied this inline comment."
+        : error.message;
     req.log.error({ err: error, repo, pullNumber, path }, "inline pull request comment failed");
     auditLog(req, "pull_request_inline_comment", {
       repo,
       pullNumber,
       path,
-      error: error.message
+      error: message
     }, "failure");
-    res.status(500).json({ error: error.message });
+    res.status(status).json({ error: message });
     return;
   }
 
@@ -841,7 +941,7 @@ app.post("/api/pull-request-inline-comment", requireAuth, async (req, res) => {
   });
 });
 
-app.post("/api/pull-request-merge", requireAuth, async (req, res) => {
+app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
   const { repo, number } = req.body || {};
   const pullNumber = Number(number);
 
@@ -852,16 +952,34 @@ app.post("/api/pull-request-merge", requireAuth, async (req, res) => {
 
   try {
     const accessToken = getAccessToken(req);
+    const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
+    const authorizationError = mutationAuthorizationError(context, "merge");
+    if (authorizationError) {
+      auditLog(req, "pull_request_merge", {
+        repo,
+        pullNumber,
+        error: authorizationError.message
+      }, "failure");
+      res.status(authorizationError.status).json({ error: authorizationError.message });
+      return;
+    }
+
     const result = await mergePullRequest(String(repo), pullNumber, accessToken);
     res.json(result);
   } catch (error) {
+    const status = error.status === 401 || error.status === 403 ? error.status : 500;
+    const message = error.status === 401
+      ? "GitHub authentication failed for this merge."
+      : error.status === 403
+        ? "GitHub denied this merge."
+        : error.message;
     req.log.error({ err: error, repo, pullNumber }, "pull request merge failed");
     auditLog(req, "pull_request_merge", {
       repo,
       pullNumber,
-      error: error.message
+      error: message
     }, "failure");
-    res.status(500).json({ error: error.message });
+    res.status(status).json({ error: message });
     return;
   }
 
@@ -871,7 +989,7 @@ app.post("/api/pull-request-merge", requireAuth, async (req, res) => {
   });
 });
 
-app.post("/api/pull-request-close", requireAuth, async (req, res) => {
+app.post("/api/pull-request-close", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
   const { repo, number } = req.body || {};
   const pullNumber = Number(number);
 
@@ -882,16 +1000,34 @@ app.post("/api/pull-request-close", requireAuth, async (req, res) => {
 
   try {
     const accessToken = getAccessToken(req);
+    const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
+    const authorizationError = mutationAuthorizationError(context, "close");
+    if (authorizationError) {
+      auditLog(req, "pull_request_close", {
+        repo,
+        pullNumber,
+        error: authorizationError.message
+      }, "failure");
+      res.status(authorizationError.status).json({ error: authorizationError.message });
+      return;
+    }
+
     const result = await closePullRequest(String(repo), pullNumber, accessToken);
     res.json(result);
   } catch (error) {
+    const status = error.status === 401 || error.status === 403 ? error.status : 500;
+    const message = error.status === 401
+      ? "GitHub authentication failed for this close action."
+      : error.status === 403
+        ? "GitHub denied this close action."
+        : error.message;
     req.log.error({ err: error, repo, pullNumber }, "pull request close failed");
     auditLog(req, "pull_request_close", {
       repo,
       pullNumber,
-      error: error.message
+      error: message
     }, "failure");
-    res.status(500).json({ error: error.message });
+    res.status(status).json({ error: message });
     return;
   }
 
