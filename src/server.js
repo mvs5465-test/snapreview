@@ -51,13 +51,6 @@ const authEnv = {
   scopes: process.env.GITHUB_OAUTH_SCOPES || "repo read:org"
 };
 
-const authConfigPresent = Object.values({
-  clientId: authEnv.clientId,
-  clientSecret: authEnv.clientSecret,
-  sessionSecret: authEnv.sessionSecret,
-  appBaseUrl: authEnv.appBaseUrl
-}).some(Boolean);
-
 const authEnabled = Boolean(
   authEnv.clientId &&
   authEnv.clientSecret &&
@@ -65,8 +58,8 @@ const authEnabled = Boolean(
   authEnv.appBaseUrl
 );
 
-if (authConfigPresent && !authEnabled) {
-  throw new Error("Incomplete OAuth configuration. Set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, SESSION_SECRET, and APP_BASE_URL together.");
+if (!authEnabled) {
+  throw new Error("OAuth is required. Set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, SESSION_SECRET, and APP_BASE_URL.");
 }
 const sessionState = await configureSession(app, { authEnabled, authEnv });
 
@@ -99,28 +92,11 @@ function esc(value) {
 
 function themeStorageScript() {
   const storageKey = "snapreview-theme";
-  const legacyStorageKey = "octo-pane-theme";
   return `(() => {
     const button = document.querySelector("[data-theme-toggle]");
     const icon = button?.querySelector("[data-theme-toggle-icon]");
     const root = document.documentElement;
     const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
-
-    function readTheme() {
-      const currentTheme = localStorage.getItem("${storageKey}");
-      if (currentTheme) {
-        return currentTheme;
-      }
-
-      const legacyTheme = localStorage.getItem("${legacyStorageKey}");
-      if (legacyTheme) {
-        localStorage.setItem("${storageKey}", legacyTheme);
-        localStorage.removeItem("${legacyStorageKey}");
-        return legacyTheme;
-      }
-
-      return null;
-    }
 
     function applyTheme(theme) {
       root.dataset.theme = theme;
@@ -134,7 +110,7 @@ function themeStorageScript() {
       }
     }
 
-    applyTheme(readTheme() || (prefersDark.matches ? "dark" : "light"));
+    applyTheme(localStorage.getItem("${storageKey}") || (prefersDark.matches ? "dark" : "light"));
 
     button?.addEventListener("click", () => {
       const nextTheme = root.dataset.theme === "dark" ? "light" : "dark";
@@ -227,11 +203,7 @@ function callbackUrl() {
 }
 
 function getAccessToken(req) {
-  if (authEnabled) {
-    return req.session?.githubAuth?.accessToken || null;
-  }
-
-  return process.env.GITHUB_TOKEN || null;
+  return req.session?.githubAuth?.accessToken || null;
 }
 
 function basicHealth() {
@@ -245,11 +217,7 @@ function basicHealth() {
 }
 
 function hasServerGithubAccess() {
-  if (authEnabled) {
-    return true;
-  }
-
-  return Boolean(process.env.GITHUB_TOKEN);
+  return Boolean(authEnabled);
 }
 
 function readinessHealth() {
@@ -325,11 +293,6 @@ function mutationAuthorizationError(context, kind) {
 }
 
 function requireAuth(req, res, next) {
-  if (!authEnabled) {
-    next();
-    return;
-  }
-
   if (req.session?.githubAuth?.accessToken) {
     next();
     return;
@@ -606,7 +569,7 @@ async function loadData(req, res) {
   try {
     return await withServerSpan("snapreview.load_data", {
       "snapreview.include_advanced_metadata": req.query.includeAdvancedMetadata === "1",
-      "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "shared-token"
+      "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "anonymous"
     }, async () => {
       const accessToken = getAccessToken(req);
       if (!accessToken) {
@@ -632,7 +595,7 @@ async function loadData(req, res) {
       const data = combineDashboards(dashboards, selectedOrg);
       data.orgOptions = availableOrgs;
       data.csrfToken = req.csrfToken || null;
-      if (authEnabled && req.session?.githubAuth?.viewer) {
+      if (req.session?.githubAuth?.viewer) {
         data.viewer = req.session.githubAuth.viewer;
       }
       return data;
@@ -645,11 +608,6 @@ async function loadData(req, res) {
 }
 
 app.get("/login", attachCsrfToken, (req, res) => {
-  if (!authEnabled) {
-    res.redirect("/");
-    return;
-  }
-
   if (req.session?.githubAuth?.accessToken) {
     res.redirect("/");
     return;
@@ -659,11 +617,6 @@ app.get("/login", attachCsrfToken, (req, res) => {
 });
 
 app.get("/auth/login", loginRateLimiter, (req, res) => {
-  if (!authEnabled) {
-    res.redirect("/");
-    return;
-  }
-
   const state = randomUUID();
   req.session.oauthState = state;
 
@@ -681,11 +634,6 @@ app.get("/auth/login", loginRateLimiter, (req, res) => {
 });
 
 app.get("/auth/callback", loginRateLimiter, async (req, res) => {
-  if (!authEnabled) {
-    res.redirect("/");
-    return;
-  }
-
   const code = req.query.code;
   const state = req.query.state;
   if (!code || !state || state !== req.session?.oauthState) {
@@ -792,7 +740,7 @@ app.get("/api/dashboard", requireAuth, attachCsrfToken, async (req, res) => {
       ...data,
       orgOptions: availableOrgs,
       csrfToken: req.csrfToken || null,
-      viewer: authEnabled ? req.session?.githubAuth?.viewer || null : null,
+      viewer: req.session?.githubAuth?.viewer || null,
       provider
     });
   } catch (error) {
@@ -861,7 +809,7 @@ app.post("/api/pull-request-review", requireAuth, writeRateLimiter, requireTrust
       "github.repo_full_name": String(repo),
       "github.pull_number": pullNumber,
       "github.review_action": action,
-      "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "shared-token"
+      "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "anonymous"
     }, async () => {
       const accessToken = getAccessToken(req);
       const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
@@ -944,7 +892,7 @@ app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requ
       "github.repo_full_name": String(repo),
       "github.pull_number": pullNumber,
       "github.path": String(path),
-      "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "shared-token"
+      "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "anonymous"
     }, async () => {
       const accessToken = getAccessToken(req);
       const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
@@ -1017,7 +965,7 @@ app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTruste
     await withServerSpan("snapreview.pull_request_merge", {
       "github.repo_full_name": String(repo),
       "github.pull_number": pullNumber,
-      "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "shared-token"
+      "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "anonymous"
     }, async () => {
       const accessToken = getAccessToken(req);
       const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
@@ -1071,7 +1019,7 @@ app.post("/api/pull-request-close", requireAuth, writeRateLimiter, requireTruste
     await withServerSpan("snapreview.pull_request_close", {
       "github.repo_full_name": String(repo),
       "github.pull_number": pullNumber,
-      "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "shared-token"
+      "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "anonymous"
     }, async () => {
       const accessToken = getAccessToken(req);
       const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);

@@ -112,13 +112,6 @@ function resolveActor(req) {
     };
   }
 
-  if (process.env.GITHUB_TOKEN) {
-    return {
-      mode: "shared-token",
-      login: "shared-token"
-    };
-  }
-
   return {
     mode: "anonymous",
     login: "anonymous"

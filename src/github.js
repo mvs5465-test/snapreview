@@ -23,14 +23,13 @@ function defaultApiBaseUrl() {
   return "https://api.github.com";
 }
 
-function createOctokit(authToken = process.env.GITHUB_TOKEN) {
-  const auth = authToken;
-  if (!auth) {
-    throw new Error("Missing GITHUB_TOKEN environment variable.");
+function createOctokit(authToken) {
+  if (!authToken) {
+    throw new Error("Missing GitHub access token.");
   }
 
   return new Octokit({
-    auth,
+    auth: authToken,
     baseUrl: process.env.GITHUB_API_BASE_URL || defaultApiBaseUrl()
   });
 }
@@ -430,7 +429,7 @@ async function observeGithubOperation(operation, attributes, fn) {
   }
 }
 
-export async function getDashboardData(org, authToken = process.env.GITHUB_TOKEN, options = {}) {
+export async function getDashboardData(org, authToken, options = {}) {
   return observeGithubOperation("get_dashboard_data", { "github.org": org }, async () => {
     const includeAdvancedMetadata = Boolean(options.includeAdvancedMetadata);
     const cacheKey = `dashboard:${org}:${includeAdvancedMetadata ? "advanced" : "light"}:${authScopeKey(authToken)}`;
@@ -545,7 +544,7 @@ function summarizeTokenScopes(headers = {}) {
     .filter(Boolean);
 }
 
-export async function getPullRequestDetails(org, repoFullName, pullNumber, authToken = process.env.GITHUB_TOKEN) {
+export async function getPullRequestDetails(org, repoFullName, pullNumber, authToken) {
   return observeGithubOperation(
     "get_pull_request_details",
     {
@@ -662,7 +661,7 @@ export async function getPullRequestDetails(org, repoFullName, pullNumber, authT
   );
 }
 
-export async function getPullRequestMetadataBatch(items, authToken = process.env.GITHUB_TOKEN) {
+export async function getPullRequestMetadataBatch(items, authToken) {
   return observeGithubOperation("get_pull_request_metadata_batch", {}, async () => {
     const normalizedItems = Array.isArray(items)
       ? items
@@ -686,7 +685,7 @@ export async function getPullRequestMetadataBatch(items, authToken = process.env
   });
 }
 
-export async function getPullRequestWriteContext(repoFullName, pullNumber, authToken = process.env.GITHUB_TOKEN) {
+export async function getPullRequestWriteContext(repoFullName, pullNumber, authToken) {
   return observeGithubOperation(
     "get_pull_request_write_context",
     {

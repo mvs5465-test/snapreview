@@ -31,16 +31,7 @@ function parseTrustProxy(value, fallback = false) {
 }
 
 const isProduction = process.env.NODE_ENV === "production";
-
-function sharedTokenAllowedInProduction() {
-  return parseBoolean(process.env.ALLOW_SHARED_TOKEN_IN_PRODUCTION, false);
-}
-
-function resolveSessionStore(authEnabled) {
-  if (!authEnabled) {
-    return "none";
-  }
-
+function resolveSessionStore() {
   const configured = String(process.env.SESSION_STORE || (isProduction ? "redis" : "memory")).toLowerCase();
   if (!["memory", "redis"].includes(configured)) {
     throw new Error(`Unsupported SESSION_STORE value: ${configured}`);
@@ -66,18 +57,18 @@ export async function configureSession(app, { authEnabled, authEnv }) {
   const trustProxy = parseTrustProxy(process.env.TRUST_PROXY, isProduction);
   app.set("trust proxy", trustProxy);
 
-  if (isProduction && !authEnabled && !sharedTokenAllowedInProduction()) {
-    throw new Error("Production deployments must use OAuth unless ALLOW_SHARED_TOKEN_IN_PRODUCTION=true is set explicitly.");
+  if (!authEnabled) {
+    throw new Error("OAuth must be configured. Set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, SESSION_SECRET, and APP_BASE_URL.");
   }
 
-  const storeType = resolveSessionStore(authEnabled);
+  const storeType = resolveSessionStore();
   const ttlSeconds = Number(process.env.SESSION_TTL_SECONDS || 12 * 60 * 60);
   if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) {
     throw new Error("SESSION_TTL_SECONDS must be a positive number.");
   }
 
   const sessionState = {
-    authMode: authEnabled ? "oauth" : "shared-token",
+    authMode: "oauth",
     storeType,
     trustProxy,
     ttlSeconds,
@@ -86,10 +77,6 @@ export async function configureSession(app, { authEnabled, authEnv }) {
       return true;
     }
   };
-
-  if (!authEnabled) {
-    return sessionState;
-  }
 
   let store;
   if (storeType === "redis") {

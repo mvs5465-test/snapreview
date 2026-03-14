@@ -5,8 +5,7 @@ image:
   tag: "main"
   pullPolicy: Always
 
-# Preserve existing release resource names during the chart rename unless a deploy explicitly opts in.
-nameOverride: "octo-pane"
+nameOverride: ""
 fullnameOverride: ""
 
 service:
@@ -45,7 +44,6 @@ env:
   SESSION_TTL_SECONDS: "43200"
   SESSION_COOKIE_SECURE: "true"
   TRUST_PROXY: "true"
-  ALLOW_SHARED_TOKEN_IN_PRODUCTION: "false"
   ALLOWED_ORIGINS: ""
   REQUEST_BODY_LIMIT: "256kb"
   LOGIN_RATE_LIMIT_MAX: "20"
@@ -53,7 +51,6 @@ env:
 
 secretEnv:
   name: ""
-  githubTokenKey: "token"
   githubClientSecretKey: "client_secret"
   sessionSecretKey: "session_secret"
   redisUrlKey: "redis_url"

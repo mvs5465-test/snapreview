@@ -32,7 +32,7 @@ function parseCookies(cookieHeader) {
 }
 
 function csrfSecret() {
-  return process.env.CSRF_SECRET || process.env.SESSION_SECRET || process.env.GITHUB_TOKEN || "snapreview-dev-csrf-secret";
+  return process.env.CSRF_SECRET || process.env.SESSION_SECRET || "snapreview-dev-csrf-secret";
 }
 
 function signNonce(nonce) {
