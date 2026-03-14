@@ -25,7 +25,7 @@ At startup, the app is expected to load a small set of server-side secrets and a
 - `APP_BASE_URL`: defines the OAuth callback origin for the running deployment
 - `REDIS_URL`: connects the app to Redis when production session storage is enabled
 
-The important point is that the app no longer boots with a long-lived shared GitHub API token. It boots with OAuth client credentials and session-protection secrets, then obtains per-user GitHub access tokens only after a user completes login.
+The app boots with OAuth client credentials and session-protection secrets, then obtains per-user GitHub access tokens only after a user completes login.
 
 In local development, those values may be loaded by [src/env.js](/Users/matthewschwartz/projects/github/snapreview/src/env.js). In Kubernetes, they are expected to come from Secret-backed environment variables wired by [chart/templates/deployment.yaml](/Users/matthewschwartz/projects/github/snapreview/chart/templates/deployment.yaml).
 
