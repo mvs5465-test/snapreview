@@ -3,11 +3,14 @@ import express from "express";
 import session from "express-session";
 import { randomUUID } from "node:crypto";
 import {
+  closePullRequest,
   getAuthenticatedViewer,
   getAccessibleOrgs,
   getDashboardData,
   getGithubProviderConfig,
+  getPullRequestMetadataBatch,
   getPullRequestDetails,
+  mergePullRequest,
   submitInlinePullRequestComment,
   submitPullRequestReview
 } from "./github.js";
@@ -120,6 +123,18 @@ function serializeJsonForHtml(value) {
   return JSON.stringify(value).replaceAll("</script>", "<\\/script>");
 }
 
+function lightningLogo() {
+  return `<span class="brand-logo" aria-hidden="true">
+    <svg viewBox="0 0 24 24" focusable="false">
+      <path d="M13.5 1.5 5.75 13h5.2L9.8 22.5l8.45-12h-5.1L13.5 1.5Z"></path>
+    </svg>
+  </span>`;
+}
+
+function brandMark(label = "SnapReview") {
+  return `<span class="brand-mark-text">${esc(label)}</span>${lightningLogo()}`;
+}
+
 function oauthAuthorizeUrl() {
   if (!provider.webBaseUrl) {
     throw new Error("Missing provider web base URL for OAuth.");
@@ -169,7 +184,8 @@ function renderLoginPage() {
     <head>
       <meta charset="UTF-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-      <title>Octo Pane Login</title>
+      <title>SnapReview Login</title>
+      <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
       <link rel="stylesheet" href="/styles.css" />
     </head>
     <body>
@@ -177,7 +193,7 @@ function renderLoginPage() {
         <section class="hero">
           <div>
             <p class="eyebrow">Authentication Required</p>
-            <h1>Sign in to Octo Pane</h1>
+            <h1 class="hero-brand">${lightningLogo()}<span>Sign in to SnapReview</span></h1>
             <p class="subtle">Use your ${esc(provider.mode.toUpperCase())} account to view and act on pull requests.</p>
           </div>
         </section>
@@ -229,6 +245,13 @@ function badgeIcon(status) {
   }
 }
 
+function filterOptionMarkup({ name, value, checked = true, label, icon, tone = "neutral", type = "checkbox" }) {
+  return `<label class="filter-option">
+    <input type="${esc(type)}" name="${esc(name)}" value="${esc(value)}"${checked ? " checked" : ""} />
+    <span class="filter-option-label tone-${esc(tone)}">${octicon(icon)}<span>${esc(label)}</span></span>
+  </label>`;
+}
+
 function shell({ title, content, data }) {
   return `<!DOCTYPE html>
   <html lang="en">
@@ -236,30 +259,70 @@ function shell({ title, content, data }) {
       <meta charset="UTF-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1.0" />
       <title>${esc(title)}</title>
+      <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
       <link rel="stylesheet" href="/styles.css" />
     </head>
     <body data-page="pull-requests">
       <header class="global-header">
         <div class="global-header-inner">
           <div class="brand-group">
-            <a class="brand-mark" href="/">GitHub</a>
+            <a class="brand-mark" href="/">${brandMark()}</a>
+          </div>
+          <div class="header-refresh">
+            <div class="header-refresh-shell">
+              <button class="theme-toggle header-refresh-toggle" type="button" data-refresh-menu-toggle aria-expanded="false" aria-haspopup="true">
+                <span class="header-refresh-gear" aria-hidden="true">⚙</span>
+                <span>Refresh settings</span>
+                <span class="header-refresh-chevron" aria-hidden="true">▾</span>
+              </button>
+              <div class="header-refresh-menu" data-refresh-menu hidden>
+                <div class="header-refresh-menu-copy">
+                  <p class="header-refresh-menu-title">Refresh settings</p>
+                  <p class="header-refresh-menu-subtitle">Tune queue updates without leaving the page.</p>
+                </div>
+                <button class="header-refresh-action" type="button" data-refresh-now>
+                  <span aria-hidden="true">↻</span>
+                  <span>Refresh now</span>
+                </button>
+                <label class="header-refresh-control">
+                  <span class="header-refresh-label-row">
+                    <span class="header-refresh-label">Auto refresh</span>
+                    <span class="header-refresh-state is-off" data-auto-refresh-state>Off</span>
+                  </span>
+                  <select class="header-refresh-select" data-refresh-select>
+                    <option value="off">Off</option>
+                    <option value="60">Every 1 min</option>
+                    <option value="300">Every 5 min</option>
+                    <option value="600">Every 10 min</option>
+                  </select>
+                </label>
+                <label class="header-refresh-checkbox">
+                  <input type="checkbox" data-include-advanced-metadata />
+                  <span class="header-refresh-checkbox-copy">
+                    <span class="header-refresh-checkbox-label">Include advanced metadata</span>
+                    <span class="header-refresh-checkbox-note">Load review and check state during refresh.</span>
+                  </span>
+                </label>
+              </div>
+            </div>
+            <div class="header-context">
+              <span class="header-meta" data-last-refreshed></span>
+              <span class="header-refresh-status is-success" data-refresh-status>
+                <span class="header-refresh-dot" aria-hidden="true"></span>
+                <span data-refresh-status-text>Updated just now</span>
+              </span>
+            </div>
           </div>
           <div class="global-actions">
-            <button class="theme-toggle" type="button" data-theme-toggle aria-label="Toggle color theme">
-              <span class="theme-toggle-label">Dark mode</span>
+            <button class="theme-toggle theme-toggle-icon" type="button" data-theme-toggle aria-label="Switch to dark mode" title="Switch to dark mode">
+              <span class="theme-toggle-glyph" data-theme-toggle-icon aria-hidden="true">☾</span>
             </button>
-            ${data.viewer ? `<a class="user-pill user-link" href="${esc(data.viewer.profileUrl || "#")}" target="_blank" rel="noreferrer">${esc(data.viewer.login)}</a>` : ""}
+            ${data.viewer ? `<a class="user-pill user-link user-link-profile" href="${esc(data.viewer.profileUrl || "#")}" target="_blank" rel="noreferrer">${data.viewer.avatarUrl ? `<img class="user-avatar" src="${esc(data.viewer.avatarUrl)}" alt="" />` : ""}<span>${esc(data.viewer.login)}</span></a>` : ""}
             ${authEnabled ? '<a class="user-pill user-link" href="/logout">Log out</a>' : ""}
           </div>
         </div>
       </header>
       <main class="page-shell">
-        <section class="hero">
-          <div>
-            <h1>${esc(title)}</h1>
-            <p class="subtle">Last refreshed: ${new Date(data.generatedAt).toLocaleString()}</p>
-          </div>
-        </section>
         ${content}
       </main>
       <script type="application/json" id="initial-dashboard-data">${serializeJsonForHtml(data)}</script>
@@ -268,14 +331,19 @@ function shell({ title, content, data }) {
         (() => {
           const storageKey = "octo-pane-theme";
           const button = document.querySelector("[data-theme-toggle]");
-          const label = button?.querySelector(".theme-toggle-label");
+          const icon = button?.querySelector("[data-theme-toggle-icon]");
           const root = document.documentElement;
           const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
 
           function applyTheme(theme) {
             root.dataset.theme = theme;
-            if (label) {
-              label.textContent = theme === "dark" ? "Light mode" : "Dark mode";
+            if (button) {
+              const nextLabel = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+              button.setAttribute("aria-label", nextLabel);
+              button.setAttribute("title", nextLabel);
+            }
+            if (icon) {
+              icon.textContent = theme === "dark" ? "☀" : "☾";
             }
           }
 
@@ -311,75 +379,75 @@ function renderPullRequests(data) {
     title: "Pull Requests",
     data,
     content: `<section class="full-width-section">
-      <div class="toolbar">
-        <div class="toolbar-primary">
-          <label class="toolbar-field toolbar-search">
-            <span class="field-label">Search</span>
-            <input class="toolbar-input" type="search" placeholder="Search by title, description, repo, author, or branch" data-filter-search />
-          </label>
+      <section class="queue-strip table-card" data-queue-strip>
+        <div class="queue-strip-header">
+          <button class="queue-summary-bar" type="button" data-queue-toggle aria-expanded="true">
+            <span class="queue-summary-label">Queue</span>
+            <span class="queue-summary-chevron" data-queue-chevron aria-hidden="true">▾</span>
+          </button>
         </div>
-        <div class="toolbar-actions">
-          <div class="filter-menu-shell">
-            <button class="toolbar-chip filter-menu-toggle" type="button" data-filter-menu-toggle aria-expanded="false" aria-haspopup="true">
-              Filters
-            </button>
-            <div class="filter-menu" data-filter-menu hidden>
-              <section class="filter-section">
-                <h3>Organization</h3>
-                <div class="filter-options" data-filter-org-options>
-                  ${orgOptions}
+        <div class="queue-strip-controls" data-queue-controls>
+          <div class="toolbar">
+            <div class="toolbar-primary">
+              <div class="queue-search-group">
+                <div class="queue-search-row">
+                  <input class="toolbar-input toolbar-search-inline" type="search" placeholder="Search by title, description, repo, author, or branch" data-filter-search />
+                  <div class="filter-menu-shell">
+                    <button class="toolbar-chip filter-menu-toggle" type="button" data-filter-menu-toggle aria-expanded="false" aria-haspopup="true">
+                      Filters
+                    </button>
+                    <div class="filter-menu" data-filter-menu hidden>
+                      <section class="filter-section">
+                        <h3>Organization</h3>
+                        <div class="filter-options" data-filter-org-options>
+                          ${orgOptions}
+                        </div>
+                      </section>
+                      <section class="filter-section filter-section-advanced">
+                        <h3>Advanced</h3>
+                        <p class="filter-helper-text" data-advanced-filter-helper>Advanced filters are off until metadata is loaded.</p>
+                        <button class="toolbar-chip filter-load-button" type="button" data-advanced-filter-load>Load advanced filters</button>
+                      </section>
+                      <section class="filter-section">
+                        <h3>Review</h3>
+                        <div class="filter-options">
+                          ${filterOptionMarkup({ name: "filter-review", value: "approved", label: "Approved", icon: "approved", tone: "passing" })}
+                          ${filterOptionMarkup({ name: "filter-review", value: "needs review", label: "Needs review", icon: "review", tone: "warning" })}
+                          ${filterOptionMarkup({ name: "filter-review", value: "changes requested", label: "Changes requested", icon: "changes", tone: "failing" })}
+                          ${filterOptionMarkup({ name: "filter-review", value: "draft", label: "Draft", icon: "draft", tone: "muted" })}
+                        </div>
+                      </section>
+                      <section class="filter-section">
+                        <h3>Checks</h3>
+                        <div class="filter-options">
+                          ${filterOptionMarkup({ name: "filter-checks", value: "passing", label: "Passing", icon: "approved", tone: "passing" })}
+                          ${filterOptionMarkup({ name: "filter-checks", value: "pending", label: "Pending", icon: "review", tone: "warning" })}
+                          ${filterOptionMarkup({ name: "filter-checks", value: "failing", label: "Failing", icon: "changes", tone: "failing" })}
+                          ${filterOptionMarkup({ name: "filter-checks", value: "missing", label: "Missing", icon: "comment", tone: "warning" })}
+                        </div>
+                      </section>
+                      <section class="filter-section">
+                        <h3>Sort</h3>
+                        <div class="filter-options">
+                          <label class="filter-option"><input type="radio" name="filter-sort" value="last-activity" checked /><span>Last activity</span></label>
+                          <label class="filter-option"><input type="radio" name="filter-sort" value="newest" /><span>Newest</span></label>
+                          <label class="filter-option"><input type="radio" name="filter-sort" value="repo" /><span>Repository</span></label>
+                        </div>
+                      </section>
+                    </div>
+                  </div>
                 </div>
-              </section>
-              <section class="filter-section">
-                <h3>Review</h3>
-                <div class="filter-options">
-                  <label class="filter-option"><input type="checkbox" name="filter-review" value="approved" checked /><span>Approved</span></label>
-                  <label class="filter-option"><input type="checkbox" name="filter-review" value="needs review" checked /><span>Needs review</span></label>
-                  <label class="filter-option"><input type="checkbox" name="filter-review" value="changes requested" checked /><span>Changes requested</span></label>
-                  <label class="filter-option"><input type="checkbox" name="filter-review" value="draft" checked /><span>Draft</span></label>
-                </div>
-              </section>
-              <section class="filter-section">
-                <h3>Checks</h3>
-                <div class="filter-options">
-                  <label class="filter-option"><input type="checkbox" name="filter-checks" value="passing" checked /><span>Passing</span></label>
-                  <label class="filter-option"><input type="checkbox" name="filter-checks" value="pending" checked /><span>Pending</span></label>
-                  <label class="filter-option"><input type="checkbox" name="filter-checks" value="failing" checked /><span>Failing</span></label>
-                  <label class="filter-option"><input type="checkbox" name="filter-checks" value="missing" checked /><span>Missing</span></label>
-                </div>
-              </section>
-              <section class="filter-section">
-                <h3>Sort</h3>
-                <div class="filter-options">
-                  <label class="filter-option"><input type="radio" name="filter-sort" value="last-activity" checked /><span>Last activity</span></label>
-                  <label class="filter-option"><input type="radio" name="filter-sort" value="newest" /><span>Newest</span></label>
-                  <label class="filter-option"><input type="radio" name="filter-sort" value="repo" /><span>Repository</span></label>
-                </div>
-              </section>
+                <div class="results-meta queue-results-meta" data-results-meta>${data.pullRequests.length} pull requests found</div>
+              </div>
             </div>
+            <div class="toolbar-actions"></div>
           </div>
-          <label class="refresh-control">
-            <span class="refresh-label">Auto refresh</span>
-            <select class="toolbar-chip toolbar-select" data-refresh-select>
-              <option value="off">Off</option>
-              <option value="30">30 sec</option>
-              <option value="60">60 sec</option>
-              <option value="120">120 sec</option>
-            </select>
-          </label>
         </div>
-      </div>
-      <div class="results-meta" data-results-meta>${data.pullRequests.length} pull requests</div>
-      <section class="review-layout">
-        <aside class="queue-panel table-card">
-          <div class="queue-panel-header">
-            <div>
-              <p class="eyebrow">Review Queue</p>
-              <h2>Pick a pull request</h2>
-            </div>
-          </div>
+        <div class="queue-strip-body" data-queue-body>
           <div class="pr-queue" data-pr-list></div>
-        </aside>
+        </div>
+      </section>
+      <section class="review-layout">
         <section class="workspace-panel table-card" data-workspace></section>
       </section>
     </section>`
@@ -427,7 +495,10 @@ async function loadData(req, res) {
       ? availableOrgs
       : [selectedOrg];
 
-    const dashboards = await Promise.all(orgsToLoad.map((orgName) => getDashboardData(orgName, accessToken)));
+    const includeAdvancedMetadata = req.query.includeAdvancedMetadata === "1";
+    const dashboards = await Promise.all(
+      orgsToLoad.map((orgName) => getDashboardData(orgName, accessToken, { includeAdvancedMetadata }))
+    );
     const data = combineDashboards(dashboards, selectedOrg);
     data.orgOptions = availableOrgs;
     if (authEnabled && req.session?.githubAuth?.viewer) {
@@ -554,7 +625,10 @@ app.get("/api/dashboard", requireAuth, async (req, res) => {
         ? requestedOrg
         : (configuredOrgs[0] || availableOrgs[0] || "all");
     const orgsToLoad = selectedOrg === "all" ? availableOrgs : [selectedOrg];
-    const dashboards = await Promise.all(orgsToLoad.map((orgName) => getDashboardData(orgName, accessToken)));
+    const includeAdvancedMetadata = req.query.includeAdvancedMetadata === "1";
+    const dashboards = await Promise.all(
+      orgsToLoad.map((orgName) => getDashboardData(orgName, accessToken, { includeAdvancedMetadata }))
+    );
     const data = combineDashboards(dashboards, selectedOrg);
     res.json({
       ...data,
@@ -580,6 +654,17 @@ app.get("/api/pull-request-details", requireAuth, async (req, res) => {
     const accessToken = getAccessToken(req);
     const data = await getPullRequestDetails(org, repoFullName, pullNumber, accessToken);
     res.json(data);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post("/api/pull-request-metadata", requireAuth, async (req, res) => {
+  try {
+    const accessToken = getAccessToken(req);
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    const metadata = await getPullRequestMetadataBatch(items, accessToken);
+    res.json({ items: metadata });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -671,6 +756,42 @@ app.post("/api/pull-request-inline-comment", requireAuth, async (req, res) => {
       ok: true,
       comment: result
     });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post("/api/pull-request-merge", requireAuth, async (req, res) => {
+  const { repo, number } = req.body || {};
+  const pullNumber = Number(number);
+
+  if (!repo || !pullNumber) {
+    res.status(400).json({ error: "Invalid merge request payload." });
+    return;
+  }
+
+  try {
+    const accessToken = getAccessToken(req);
+    const result = await mergePullRequest(String(repo), pullNumber, accessToken);
+    res.json(result);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post("/api/pull-request-close", requireAuth, async (req, res) => {
+  const { repo, number } = req.body || {};
+  const pullNumber = Number(number);
+
+  if (!repo || !pullNumber) {
+    res.status(400).json({ error: "Invalid close request payload." });
+    return;
+  }
+
+  try {
+    const accessToken = getAccessToken(req);
+    const result = await closePullRequest(String(repo), pullNumber, accessToken);
+    res.json(result);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
