@@ -1,0 +1,574 @@
+import "./env.js";
+import { Octokit } from "@octokit/rest";
+import { createHash } from "node:crypto";
+import { TtlCache } from "./cache.js";
+
+const DASHBOARD_TTL_MS = Number(process.env.CACHE_TTL_MS || 2 * 60 * 1000);
+const cache = new TtlCache(DASHBOARD_TTL_MS);
+const GITHUB_MODE = (process.env.GITHUB_MODE || "ghec").toLowerCase();
+
+function defaultApiBaseUrl() {
+  if (GITHUB_MODE === "ghes") {
+    const webBaseUrl = process.env.GITHUB_WEB_BASE_URL;
+    if (!webBaseUrl) {
+      throw new Error("Missing GITHUB_WEB_BASE_URL environment variable for GHES mode.");
+    }
+
+    return `${webBaseUrl.replace(/\/$/, "")}/api/v3`;
+  }
+
+  return "https://api.github.com";
+}
+
+function createOctokit(authToken = process.env.GITHUB_TOKEN) {
+  const auth = authToken;
+  if (!auth) {
+    throw new Error("Missing GITHUB_TOKEN environment variable.");
+  }
+
+  return new Octokit({
+    auth,
+    baseUrl: process.env.GITHUB_API_BASE_URL || defaultApiBaseUrl()
+  });
+}
+
+function authScopeKey(authToken) {
+  return createHash("sha256").update(authToken).digest("hex").slice(0, 16);
+}
+
+function daysBetween(isoString) {
+  const diffMs = Date.now() - new Date(isoString).getTime();
+  return Math.max(0, Math.floor(diffMs / 86_400_000));
+}
+
+function statusFromCombinedState(state) {
+  switch (state) {
+    case "success":
+      return "passing";
+    case "pending":
+      return "pending";
+    case "failure":
+    case "error":
+      return "failing";
+    default:
+      return "unknown";
+  }
+}
+
+function checksStateFromConclusion(conclusion) {
+  switch (conclusion) {
+    case "success":
+    case "neutral":
+    case "skipped":
+      return "passing";
+    case "failure":
+    case "timed_out":
+    case "action_required":
+    case "startup_failure":
+    case "stale":
+    case "cancelled":
+      return "failing";
+    default:
+      return "pending";
+  }
+}
+
+function summarizeChecks(combinedState, checkRuns) {
+  if (checkRuns.length) {
+    if (checkRuns.some((run) => run.status !== "completed")) {
+      return "pending";
+    }
+
+    if (checkRuns.some((run) => checksStateFromConclusion(run.conclusion) === "failing")) {
+      return "failing";
+    }
+
+    if (checkRuns.every((run) => checksStateFromConclusion(run.conclusion) === "passing")) {
+      return "passing";
+    }
+
+    return "pending";
+  }
+
+  if (combinedState === "failure" || combinedState === "error") {
+    return "failing";
+  }
+
+  if (combinedState === "pending") {
+    return "pending";
+  }
+
+  return combinedState === "success" ? "passing" : "none";
+}
+
+async function getRequiredChecks(octokit, owner, repo, branch, cacheByBranch) {
+  const cacheKey = `${owner}/${repo}:${branch}`;
+  if (cacheByBranch.has(cacheKey)) {
+    return cacheByBranch.get(cacheKey);
+  }
+
+  try {
+    const protection = await octokit.repos.getBranchProtection({
+      owner,
+      repo,
+      branch
+    });
+
+    const requiredChecks = protection.data.required_status_checks?.checks || [];
+    const contexts = protection.data.required_status_checks?.contexts || [];
+    const value = {
+      count: Math.max(requiredChecks.length, contexts.length)
+    };
+    cacheByBranch.set(cacheKey, value);
+    return value;
+  } catch (error) {
+    if (error.status === 404) {
+      const value = { count: 0 };
+      cacheByBranch.set(cacheKey, value);
+      return value;
+    }
+    throw error;
+  }
+}
+
+function summarizeReviewState(pull, reviews) {
+  if (pull.draft) {
+    return "draft";
+  }
+
+  const latestReviewByUser = new Map();
+  for (const review of reviews) {
+    const reviewer = review.user?.login;
+    if (!reviewer) {
+      continue;
+    }
+    latestReviewByUser.set(reviewer, review.state);
+  }
+
+  const latestStates = [...latestReviewByUser.values()];
+
+  if (latestStates.includes("CHANGES_REQUESTED")) {
+    return "changes requested";
+  }
+
+  if (latestStates.includes("APPROVED")) {
+    return "approved";
+  }
+
+  const hasRequestedReviewers =
+    pull.requested_reviewers.length > 0 || pull.requested_teams.length > 0;
+
+  if (hasRequestedReviewers || latestStates.length === 0) {
+    return "needs review";
+  }
+
+  return "needs review";
+}
+
+async function paginate(octokit, method, params) {
+  return octokit.paginate(method, params);
+}
+
+async function mapLimit(items, limit, mapper) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+
+  async function worker() {
+    while (nextIndex < items.length) {
+      const currentIndex = nextIndex;
+      nextIndex += 1;
+      results[currentIndex] = await mapper(items[currentIndex], currentIndex);
+    }
+  }
+
+  const workers = Array.from({ length: Math.min(limit, items.length) }, () => worker());
+  await Promise.all(workers);
+  return results;
+}
+
+async function listOrgRepos(octokit, org) {
+  const repos = await paginate(octokit, octokit.repos.listForOrg, {
+    org,
+    type: "all",
+    sort: "updated",
+    per_page: 100
+  });
+
+  return repos
+    .filter((repo) => !repo.disabled)
+    .sort((left, right) => new Date(right.pushed_at) - new Date(left.pushed_at));
+}
+
+async function listOpenPrIssues(octokit, org) {
+  return paginate(octokit, octokit.search.issuesAndPullRequests, {
+    q: `is:pr is:open org:${org} archived:false`,
+    sort: "updated",
+    order: "desc",
+    per_page: 100
+  });
+}
+
+async function getRepoHealth(octokit, repo) {
+  const branch = await octokit.repos.getBranch({
+    owner: repo.owner.login,
+    repo: repo.name,
+    branch: repo.default_branch
+  });
+
+  const ref = branch.data.commit.sha;
+  const combined = await octokit.repos.getCombinedStatusForRef({
+    owner: repo.owner.login,
+    repo: repo.name,
+    ref
+  });
+
+  return {
+    branchCommitSha: ref,
+    defaultBranchStatus: statusFromCombinedState(combined.data.state),
+    defaultBranchStatusCount: combined.data.statuses.length
+  };
+}
+
+async function getPrDetail(octokit, issue, branchProtectionCache) {
+  const owner = issue.repository_url.split("/").at(-2);
+  const repo = issue.repository_url.split("/").at(-1);
+  const pull = await octokit.pulls.get({
+    owner,
+    repo,
+    pull_number: issue.number
+  });
+
+  const [reviews, combinedStatus, checkRuns, requiredChecks] = await Promise.all([
+    paginate(octokit, octokit.pulls.listReviews, {
+      owner,
+      repo,
+      pull_number: issue.number,
+      per_page: 100
+    }),
+    octokit.repos.getCombinedStatusForRef({
+      owner,
+      repo,
+      ref: pull.data.head.sha
+    }),
+    octokit.checks.listForRef({
+      owner,
+      repo,
+      ref: pull.data.head.sha,
+      per_page: 100
+    }),
+    getRequiredChecks(
+      octokit,
+      owner,
+      repo,
+      pull.data.base.ref,
+      branchProtectionCache
+    )
+  ]);
+
+  const reviewState = summarizeReviewState(pull.data, reviews);
+  let checksState = summarizeChecks(
+    combinedStatus.data.state,
+    checkRuns.data.check_runs
+  );
+
+  if (
+    checksState === "pending" &&
+    combinedStatus.data.total_count === 0 &&
+    checkRuns.data.total_count === 0
+  ) {
+    checksState = requiredChecks.count > 0 ? "missing" : "none";
+  }
+
+  return {
+    id: pull.data.id,
+    repo,
+    repoFullName: pull.data.base.repo.full_name,
+    number: pull.data.number,
+    title: pull.data.title,
+    bodyPreview: pull.data.body || "",
+    author: pull.data.user?.login || "unknown",
+    authorAvatarUrl: pull.data.user?.avatar_url || "",
+    url: pull.data.html_url,
+    draft: pull.data.draft,
+    createdAt: pull.data.created_at,
+    updatedAt: pull.data.updated_at,
+    ageDays: daysBetween(pull.data.created_at),
+    idleDays: daysBetween(pull.data.updated_at),
+    commentCount: (pull.data.comments || 0) + (pull.data.review_comments || 0),
+    baseBranch: pull.data.base.ref,
+    headBranch: pull.data.head.ref,
+    reviewState,
+    checksState,
+    requiredChecksCount: requiredChecks.count,
+    mergeableState: pull.data.mergeable_state || "unknown"
+  };
+}
+
+function buildOverview(repos, pullRequests) {
+  const activeRepos = repos.filter((repo) => !repo.archived);
+  const stalePrs = pullRequests.filter((pr) => pr.idleDays >= 3);
+  const failingRepos = activeRepos.filter((repo) => repo.defaultBranchStatus === "failing");
+  const inactiveRepos = activeRepos.filter((repo) => repo.daysSincePush >= 14);
+  const healthyRepos = activeRepos.filter((repo) => repo.defaultBranchStatus === "passing");
+  const recentActivity = activeRepos.filter((repo) => repo.daysSincePush <= 7);
+
+  return {
+    repoCount: repos.length,
+    activeRepoCount: activeRepos.length,
+    openPrCount: pullRequests.length,
+    stalePrCount: stalePrs.length,
+    failingRepoCount: failingRepos.length,
+    inactiveRepoCount: inactiveRepos.length,
+    healthyRepoCount: healthyRepos.length,
+    recentActivityCount: recentActivity.length
+  };
+}
+
+export async function getDashboardData(org, authToken = process.env.GITHUB_TOKEN) {
+  const cacheKey = `dashboard:${org}:${authScopeKey(authToken)}`;
+  const cached = cache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const octokit = createOctokit(authToken);
+  const branchProtectionCache = new Map();
+  const [repos, openPrIssues] = await Promise.all([
+    listOrgRepos(octokit, org),
+    listOpenPrIssues(octokit, org)
+  ]);
+
+  const pullRequests = await mapLimit(openPrIssues, 5, (issue) =>
+    getPrDetail(octokit, issue, branchProtectionCache)
+  );
+  const prCounts = pullRequests.reduce((counts, pr) => {
+    counts.set(pr.repoFullName, (counts.get(pr.repoFullName) || 0) + 1);
+    return counts;
+  }, new Map());
+
+  const repoRows = await mapLimit(repos, 5, async (repo) => {
+    const health = repo.archived
+      ? { defaultBranchStatus: "archived", defaultBranchStatusCount: 0, branchCommitSha: null }
+      : await getRepoHealth(octokit, repo);
+
+    return {
+      id: repo.id,
+      name: repo.name,
+      fullName: repo.full_name,
+      url: repo.html_url,
+      archived: repo.archived,
+      private: repo.private,
+      defaultBranch: repo.default_branch,
+      description: repo.description || "",
+      updatedAt: repo.updated_at,
+      pushedAt: repo.pushed_at,
+      daysSincePush: daysBetween(repo.pushed_at),
+      openPrCount: prCounts.get(repo.full_name) || 0,
+      defaultBranchStatus: health.defaultBranchStatus,
+      defaultBranchStatusCount: health.defaultBranchStatusCount
+    };
+  });
+
+  const data = {
+    org,
+    generatedAt: new Date().toISOString(),
+    overview: buildOverview(repoRows, pullRequests),
+    pullRequests: pullRequests.sort((left, right) => right.idleDays - left.idleDays),
+    repos: repoRows
+  };
+
+  cache.set(cacheKey, data);
+  return data;
+}
+
+function toOwnerRepo(fullName) {
+  const [owner, repo] = fullName.split("/");
+  return { owner, repo };
+}
+
+function summarizeFile(file) {
+  return {
+    filename: file.filename,
+    status: file.status,
+    additions: file.additions,
+    deletions: file.deletions,
+    changes: file.changes,
+    patch: file.patch || ""
+  };
+}
+
+function summarizeInlineComment(comment) {
+  return {
+    id: comment.id,
+    path: comment.path,
+    position: comment.position || null,
+    line: comment.line || null,
+    side: comment.side || null,
+    body: comment.body || "",
+    createdAt: comment.created_at || null,
+    url: comment.html_url || "",
+    author: comment.user?.login || "unknown",
+    authorAvatarUrl: comment.user?.avatar_url || ""
+  };
+}
+
+export async function getPullRequestDetails(org, repoFullName, pullNumber, authToken = process.env.GITHUB_TOKEN) {
+  const cacheKey = `pr:${org}:${repoFullName}:${pullNumber}:${authScopeKey(authToken)}`;
+  const cached = cache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const octokit = createOctokit(authToken);
+  const { owner, repo } = toOwnerRepo(repoFullName);
+
+  const [pull, files, reviewComments] = await Promise.all([
+    octokit.pulls.get({
+      owner,
+      repo,
+      pull_number: pullNumber
+    }),
+    paginate(octokit, octokit.pulls.listFiles, {
+      owner,
+      repo,
+      pull_number: pullNumber,
+      per_page: 100
+    }),
+    paginate(octokit, octokit.pulls.listReviewComments, {
+      owner,
+      repo,
+      pull_number: pullNumber,
+      per_page: 100
+    })
+  ]);
+
+  const data = {
+    repoFullName,
+    pullNumber,
+    commitId: pull.data.head.sha,
+    author: pull.data.user?.login || "unknown",
+    body: pull.data.body || "",
+    additions: pull.data.additions || 0,
+    deletions: pull.data.deletions || 0,
+    changedFiles: pull.data.changed_files || files.length,
+    files: files.slice(0, 25).map(summarizeFile),
+    inlineComments: reviewComments.map(summarizeInlineComment),
+    truncatedFiles: files.length > 25
+  };
+
+  cache.set(cacheKey, data);
+  return data;
+}
+
+export function getGithubProviderConfig() {
+  const apiBaseUrl = process.env.GITHUB_API_BASE_URL || defaultApiBaseUrl();
+  const webBaseUrl = process.env.GITHUB_WEB_BASE_URL || (GITHUB_MODE === "ghes" ? null : "https://github.com");
+
+  return {
+    mode: GITHUB_MODE,
+    apiBaseUrl,
+    webBaseUrl
+  };
+}
+
+export async function getAuthenticatedViewer(authToken) {
+  const octokit = createOctokit(authToken);
+  const response = await octokit.users.getAuthenticated();
+
+  return {
+    login: response.data.login,
+    avatarUrl: response.data.avatar_url || "",
+    profileUrl: response.data.html_url || ""
+  };
+}
+
+export async function submitPullRequestReview(repoFullName, pullNumber, event, body, authToken, comments = []) {
+  const octokit = createOctokit(authToken);
+  const { owner, repo } = toOwnerRepo(repoFullName);
+
+  const response = await octokit.pulls.createReview({
+    owner,
+    repo,
+    pull_number: pullNumber,
+    event,
+    body: body || undefined,
+    comments: comments.length ? comments.map((comment) => ({
+      path: comment.path,
+      position: comment.position || undefined,
+      body: comment.body
+    })) : undefined
+  });
+
+  return {
+    id: response.data.id,
+    state: response.data.state,
+    htmlUrl: response.data.html_url || "",
+    submittedAt: response.data.submitted_at || null
+  };
+}
+
+export async function submitInlinePullRequestComment(
+  repoFullName,
+  pullNumber,
+  {
+    body,
+    commitId,
+    path,
+    position,
+    line,
+    side
+  },
+  authToken
+) {
+  const octokit = createOctokit(authToken);
+  const { owner, repo } = toOwnerRepo(repoFullName);
+
+  const params = {
+    owner,
+    repo,
+    pull_number: pullNumber,
+    body,
+    commit_id: commitId,
+    path
+  };
+
+  if (position) {
+    params.position = position;
+  } else {
+    params.line = line;
+    params.side = side;
+  }
+
+  const response = await octokit.pulls.createReviewComment(params);
+
+  return {
+    id: response.data.id,
+    htmlUrl: response.data.html_url || "",
+    path: response.data.path,
+    position: response.data.position || position || null,
+    line: response.data.line || line,
+    side: response.data.side || side,
+    body: response.data.body || body,
+    createdAt: response.data.created_at || new Date().toISOString(),
+    author: response.data.user?.login || "you",
+    authorAvatarUrl: response.data.user?.avatar_url || ""
+  };
+}
+
+export async function getAccessibleOrgs(authToken, configuredOrgs = []) {
+  const dedupedConfigured = [...new Set(configuredOrgs.filter(Boolean))];
+
+  try {
+    const octokit = createOctokit(authToken);
+    const orgs = await paginate(octokit, octokit.orgs.listForAuthenticatedUser, {
+      per_page: 100
+    });
+
+    const logins = orgs.map((org) => org.login);
+    return [...new Set([...dedupedConfigured, ...logins])].sort((left, right) =>
+      left.localeCompare(right)
+    );
+  } catch (error) {
+    return dedupedConfigured;
+  }
+}

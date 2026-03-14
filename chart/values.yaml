@@ -1,0 +1,52 @@
+replicaCount: 1
+
+image:
+  repository: ghcr.io/mvs5465-test/octo-pane
+  tag: "main"
+  pullPolicy: Always
+
+nameOverride: ""
+fullnameOverride: ""
+
+service:
+  type: ClusterIP
+  port: 8080
+
+ingress:
+  enabled: false
+  className: ""
+  hosts: []
+  tls: []
+
+resources:
+  requests:
+    memory: "128Mi"
+    cpu: "100m"
+  limits:
+    memory: "512Mi"
+    cpu: "500m"
+
+env:
+  GITHUB_MODE: "ghec"
+  GITHUB_ORG: ""
+  GITHUB_WEB_BASE_URL: ""
+  GITHUB_API_BASE_URL: ""
+  GITHUB_CLIENT_ID: ""
+  GITHUB_OAUTH_SCOPES: "repo read:org"
+  APP_BASE_URL: ""
+  CACHE_TTL_MS: "120000"
+
+secretEnv:
+  name: ""
+  githubTokenKey: "token"
+  githubClientSecretKey: "client_secret"
+  sessionSecretKey: "session_secret"
+
+metrics:
+  enabled: false
+  path: /metrics
+  job: "services/octo-pane"
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
