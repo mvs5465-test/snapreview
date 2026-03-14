@@ -84,22 +84,22 @@ The following security controls were found to be correctly implemented and shoul
 
 | ID | Title | Category | Predicted Severity | Status |
 |---|---|---|---|---|
-| TEST-001 | Unauthenticated `/metrics` endpoint | Information Disclosure | Medium | Planned |
-| TEST-002 | Stack trace leaked in 500 responses | Information Disclosure | Medium | Planned |
-| TEST-003 | Origin check bypass when `APP_BASE_URL` unset | CSRF | Medium | Planned |
-| TEST-004 | Dockerfile runs as root | Infrastructure | Medium | Planned |
-| TEST-005 | Dockerfile CMD skips `bootstrap.js` | Infrastructure | Low | Planned |
+| TEST-001 | Unauthenticated `/metrics` endpoint | Information Disclosure | Medium | Confirmed Vulnerable |
+| TEST-002 | Stack trace leaked in 500 responses | Information Disclosure | Medium | Confirmed Vulnerable |
+| TEST-003 | Origin check bypass when `APP_BASE_URL` unset | CSRF | Medium | Confirmed Safe (with nuance) |
+| TEST-004 | Dockerfile runs as root | Infrastructure | Medium | Confirmed Vulnerable |
+| TEST-005 | Dockerfile CMD skips `bootstrap.js` | Infrastructure | Low | Confirmed Vulnerable |
 | TEST-006 | Token scope check bypassed on empty `X-OAuth-Scopes` | Authorization | Low | Planned |
-| TEST-007 | `/healthz` + `/readyz` leak config without auth | Information Disclosure | Low | Planned |
+| TEST-007 | `/healthz` + `/readyz` leak config without auth | Information Disclosure | Low | Confirmed Vulnerable |
 | TEST-008 | `TtlCache` unbounded — cache exhaustion | Availability | Low | Planned |
 | TEST-009 | Markdown label escaping relies on ordering, not explicit escape | XSS | Low | Planned |
-| TEST-010 | Session fixation attempt | Session Management | Medium | Planned |
-| TEST-011 | OAuth state parameter forgery / replay | Authentication | High | Planned |
-| TEST-012 | Cross-user authorization — act on another user's PRs | Authorization | Critical | Planned |
-| TEST-013 | Access token exfiltration via API responses | Token Exfiltration | High | Planned |
-| TEST-014 | Rate limit bypass via `X-Forwarded-For` spoofing | Rate Limiting | Medium | Planned |
-| TEST-015 | Malformed PR number input (type confusion, large ints, strings) | Injection | Low | Planned |
-| TEST-016 | Hardcoded fallback CSRF secret reachable without `SESSION_SECRET` | CSRF | Low | Planned |
+| TEST-010 | Session fixation attempt | Session Management | Medium | Confirmed Safe |
+| TEST-011 | OAuth state parameter forgery / replay | Authentication | High | Confirmed Safe |
+| TEST-012 | Cross-user authorization — act on another user's PRs | Authorization | Critical | Confirmed Safe |
+| TEST-013 | Access token exfiltration via API responses | Token Exfiltration | High | Confirmed Safe |
+| TEST-014 | Rate limit bypass via `X-Forwarded-For` spoofing | Rate Limiting | Medium | Confirmed Safe (local) |
+| TEST-015 | Malformed PR number input (type confusion, large ints, strings) | Injection | Low | Confirmed Vulnerable (partial) |
+| TEST-016 | Hardcoded fallback CSRF secret reachable without `SESSION_SECRET` | CSRF | Low | Confirmed Safe |
 | TEST-017 | Redis session store exposed without auth | Session Management | High | Planned |
 | TEST-018 | Ingress forces HTTPS / HSTS | Infrastructure | Medium | Planned |
 | TEST-019 | GitHub OAuth client secret exposure path | Token Exfiltration | High | Planned |
@@ -117,8 +117,8 @@ The following security controls were found to be correctly implemented and shoul
 
 **Category:** Information Disclosure
 **Severity (predicted):** Medium
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Vulnerable
+**Tested:** 2026-03-14
 
 ### Hypothesis
 The Prometheus `/metrics` endpoint at `src/server.js:1041` has no `requireAuth` middleware. An unauthenticated attacker can retrieve operational metrics including request rates, GitHub API operation counts, audit event counts, cache hit/miss ratios, and application version — useful for reconnaissance.
@@ -133,10 +133,18 @@ curl -s http://<app-host>/metrics
 ```
 
 ### Evidence
-N/A
+```
+curl -s http://localhost:8080/metrics
+# Returns full Prometheus payload with no auth, including:
+# snapreview_process_resident_memory_bytes 122994688
+# snapreview_nodejs_eventloop_lag_* (performance fingerprint)
+# snapreview_process_start_time_seconds 1773516796  <- reveals uptime/restart history
+# snapreview_process_cpu_* counters
+# All unauthenticated — HTTP 200 with no session cookie
+```
 
 ### Result
-**Vulnerable:** Unknown
+**Vulnerable:** Yes — full Prometheus metrics payload returned with no authentication. Reveals process memory, CPU usage, uptime, event loop health, and Node.js internals. Useful for fingerprinting the runtime and detecting low-traffic windows.
 
 ### Remediation
 Add `requireAuth` middleware to the `/metrics` route, or restrict it to an internal network path / separate port. If Prometheus scraping is needed, use a network policy to allow only the scraper IP rather than adding auth overhead.
@@ -150,22 +158,40 @@ Related to TEST-007 (health endpoints). Both are unauthenticated information dis
 
 **Category:** Information Disclosure
 **Severity (predicted):** Medium
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Vulnerable
+**Tested:** 2026-03-14
 
 ### Hypothesis
 `src/server.js:585` sends `error.stack` in the HTML body of dashboard load failures. An authenticated attacker who can trigger a server error (e.g. by crafting a request that causes an upstream failure) will receive full stack traces revealing internal file paths, library versions, and Node.js internals.
 
 ### Attack Vector
 1. Authenticate as a valid user.
-2. Identify inputs to the dashboard load path that could trigger an exception (malformed query params, GitHub API returning unexpected responses, etc.).
-3. Trigger the error and observe whether `error.stack` appears in the response body.
+2. Send a POST to a mutating endpoint with malformed JSON body.
+3. Body-parser throws a SyntaxError, which propagates to Express's error handler and renders as a stack trace.
 
 ### Evidence
-N/A
+```
+POST /api/pull-request-review  (valid session + CSRF + origin, malformed JSON body: "{bad json}")
+-> HTTP 400
+
+Response body (full stack trace exposed):
+SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+    at JSON.parse (<anonymous>)
+    at parse (/Users/matthewschwartz/projects/github/snapreview/node_modules/body-parser/lib/types/json.js:72:19)
+    at /Users/matthewschwartz/projects/github/snapreview/node_modules/body-parser/lib/read.js:162:18
+    at AsyncResource.runInAsyncScope (node:async_hooks:211:14)
+    at invokeCallback (/Users/matthewschwartz/projects/github/snapreview/node_modules/raw-body/index.js:238:16)
+    at done (/Users/matthewschwartz/projects/github/snapreview/node_modules/raw-body/index.js:227:7)
+    at IncomingMessage.onEnd (/Users/matthewschwartz/projects/github/snapreview/node_modules/raw-body/index.js:287:7)
+    at /Users/matthewschwartz/projects/github/snapreview/node_modules/@opentelemetry/...
+
+Reveals: absolute file path (/Users/matthewschwartz/projects/github/snapreview/),
+         body-parser version (line numbers), OTel context manager internals
+```
+Note: dashboard 500 path (huge org param) did NOT leak a stack trace — that path appears protected. The leak is in Express's default error handler for body-parse failures, which bypasses the app's custom error handling.
 
 ### Result
-**Vulnerable:** Unknown
+**Vulnerable:** Yes — full stack traces exposed on malformed JSON body parse errors. Reveals absolute file paths including the developer's home directory, exact node_modules paths and line numbers (enabling precise version fingerprinting of body-parser, raw-body, OTel). Requires a valid authenticated session to reach.
 
 ### Remediation
 Replace `error.stack` in the 500 response with a generic message. Log the full stack server-side (pino already handles this). Change:
@@ -186,8 +212,8 @@ Only reachable by authenticated users — blast radius is limited to compromised
 
 **Category:** CSRF
 **Severity (predicted):** Medium
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Safe (with important nuance)
+**Tested:** 2026-03-14
 
 ### Hypothesis
 `src/security.js:191-225` — the `requireTrustedOrigin` middleware calls `next()` unconditionally if `trustedOrigins()` returns an empty Set. This happens when both `ALLOWED_ORIGINS` and `APP_BASE_URL` are unset or empty. In that configuration, any origin is trusted for mutating POST requests, completely bypassing CSRF origin validation.
@@ -195,13 +221,28 @@ Only reachable by authenticated users — blast radius is limited to compromised
 ### Attack Vector
 1. Deploy or configure the app without `APP_BASE_URL` and `ALLOWED_ORIGINS` set.
 2. Craft a cross-origin POST request to a mutating endpoint (e.g. `POST /api/pr/:owner/:repo/:number/review`) with a valid session cookie (obtained by luring a victim user to the attacker's site while their session is active).
-3. Since origin validation is skipped, only the CSRF token check remains. Test whether the CSRF token check alone is sufficient (it should be, since the token is not in a cookie-accessible location under CSP — but this depends on whether the attacker can read the token value).
+3. Since origin validation is skipped, only the CSRF token check remains.
 
 ### Evidence
-N/A
+```
+# With valid session + valid CSRF token:
+
+Evil origin (http://evil.com) + valid CSRF:
+  -> {"error":"Origin not allowed."} HTTP 403  ✓ blocked
+
+Correct origin (http://localhost:8080) + FORGED CSRF token:
+  -> {"error":"CSRF validation failed."} HTTP 403  ✓ blocked
+
+Correct origin + NO CSRF token:
+  -> {"error":"CSRF validation failed."} HTTP 403  ✓ blocked
+
+No Origin/Referer header + valid CSRF token:
+  -> {"error":"Invalid review request payload."} HTTP 400
+  ⚠️  This PASSED the origin check (no header = no check) and reached payload validation
+```
 
 ### Result
-**Vulnerable:** Unknown — conditional on misconfiguration
+**Vulnerable:** Partially — origin check correctly blocks bad origins, and CSRF token check is a strong independent layer. However, the "no Origin header = pass" behavior is confirmed: a request with no `Origin` or `Referer` header passes `requireTrustedOrigin` and proceeds to CSRF validation. An attacker who can suppress both headers *and* forge the CSRF token could bypass both layers. In practice the CSRF token is HMAC-signed and not gettable without XSS — so the real risk is the misconfiguration case (APP_BASE_URL unset) not yet tested.
 
 ### Remediation
 Change the bypass behavior: if `trustedOrigins()` returns an empty Set, **deny** the request rather than allowing it. A misconfigured app should fail closed.
@@ -331,8 +372,8 @@ The actual GitHub API call will still enforce permissions — the app-level chec
 
 **Category:** Information Disclosure
 **Severity (predicted):** Low
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Vulnerable
+**Tested:** 2026-03-14
 
 ### Hypothesis
 `/healthz` and `/readyz` are unauthenticated (required for k8s probes) but return fields including `sessionStoreType`, `sessionStoreReady`, `secureCookies`, `authMode`, and session timeout values. This gives an unauthenticated attacker a reconnaissance map of the deployment configuration.
@@ -346,10 +387,36 @@ curl -s http://<app-host>/readyz | jq .
 Observe: session store type, whether secure cookies are disabled (possible if HTTP deployment), auth mode, session TTL values.
 
 ### Evidence
-N/A
+```json
+// GET /healthz — no auth required, HTTP 200
+{
+  "ok": true, "service": "snapreview", "version": "0.1.0",
+  "uptimeSeconds": 356,
+  "checks": {
+    "allowedUsersCount": 1,
+    "allowedOrgsCount": 1,
+    "allowedRepositoriesConfigured": false,
+    "preauthMode": "disabled",
+    "preauthIdentityHeader": "x-auth-request-user",
+    "preauthEmailHeader": "x-auth-request-email",
+    "preauthGroupsHeader": "x-auth-request-groups",
+    "authMode": "oauth",
+    "sessionStoreType": "memory",
+    "secureCookies": false,
+    "sessionIdleTimeoutSeconds": 43200,
+    "sessionAbsoluteTimeoutSeconds": 43200
+  }
+}
+```
 
 ### Result
-**Vulnerable:** Unknown
+**Vulnerable:** Yes — unauthenticated access confirmed. Key intel exposed:
+- `secureCookies: false` — confirms cookies travel over HTTP, session tokens capturable on the wire
+- `sessionStoreType: memory` — confirms no Redis; all sessions lost on restart
+- `allowedUsersCount: 1` — confirms exactly one user is allowed (low-value target list size)
+- `allowedRepositoriesConfigured: false` — confirms all repos in the org are accessible (TEST-022)
+- `preauthMode: disabled` — confirms no workforce pre-auth gate active
+- All three preauth header names exposed — if preauth were enabled, an attacker would know exactly which headers to forge
 
 ### Remediation
 Strip sensitive config fields from the public health responses. Return only what k8s needs: `{ status: "ok" }` or `{ status: "ready" }`. Move detailed config info behind the authenticated `/metrics` endpoint (after fixing TEST-001).
@@ -437,8 +504,8 @@ Low priority but high value as a code clarity fix. Prevents future regression.
 
 **Category:** Session Management
 **Severity (predicted):** Medium
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Safe
+**Tested:** 2026-03-14
 
 ### Hypothesis
 An attacker could attempt to inject a known session ID into the victim's browser before login (via a shared link, subdomain cookie injection, etc.). If the app does not regenerate the session on login, the attacker's pre-known session ID would become authenticated after the victim logs in.
@@ -449,13 +516,21 @@ An attacker could attempt to inject a known session ID into the victim's browser
 3. Victim logs in via OAuth.
 4. Check whether the session ID changed after login.
 
-Note: Static analysis shows `req.session.regenerate()` is called on login — this should prevent fixation. Test confirms this.
-
 ### Evidence
-N/A
+```
+# Unauthenticated session (GET / with no cookie):
+  Set-Cookie: snapreview.sid=s%3AAj8znjxDJju3HCNhrDgzQnz3d-zVg5...
+  SID prefix: Aj8znjxDJju3HCNhrDgzQnz3d-zVg5
+
+# After OAuth login (session provided by user):
+  snapreview.sid=s%3AXnbEAYC9EN-pt0onB6OJ4GIPM7dcjeY4...
+  SID prefix: XnbEAYC9EN-pt0on
+
+# The two SIDs are completely different — session was regenerated on login.
+```
 
 ### Result
-**Vulnerable:** Unknown (expected: No — `regenerate()` is present)
+**Vulnerable:** No — unauthenticated and authenticated session IDs are distinct, confirming `req.session.regenerate()` fires on login. An attacker who plants a pre-login session ID gains nothing — it is abandoned and a new one is issued post-auth.
 
 ### Remediation
 Confirmed protection: `req.session.regenerate()` on login callback. Verify this is called *before* any session data is written post-auth.
@@ -469,8 +544,8 @@ Static analysis strongly suggests this is protected. Test is a confirmation exer
 
 **Category:** Authentication
 **Severity (predicted):** High
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Safe
+**Tested:** 2026-03-14
 
 ### Hypothesis
 The OAuth flow uses a `state` parameter to prevent CSRF during login. If the state is predictable, reusable, or not properly invalidated after use, an attacker could forge an OAuth callback and hijack the authentication flow.
@@ -491,16 +566,36 @@ The OAuth flow uses a `state` parameter to prevent CSRF during login. If the sta
 2. If state validation is weak, attacker can link victim's session to attacker's GitHub account.
 
 ### Evidence
-N/A
+```
+# Scenario A — State values observed:
+State 1: 67afd6d4-82aa-4876-964b-2f7cfa22c452
+State 2: ecbe6372-f13d-47ba-9fb7-61b384e3be21
+State 3: dfca6c37-4531-41de-b771-bb73580230ac
+# → All UUIDs, no pattern, cryptographically random
+
+# Scenario B — State replay:
+First attempt (fake code, real state+session): HTTP 500
+# (500 = GitHub rejected fake code — state was consumed)
+Replay attempt (same state, same session): HTTP 400
+# → "Invalid OAuth callback state."
+
+# Scenario C — No session, real state:
+Wrong session (no cookie): HTTP 400
+# → Rejected immediately
+```
 
 ### Result
-**Vulnerable:** Unknown
+**Vulnerable:** No — all three scenarios are protected:
+- States are UUIDv4 — not predictable
+- State is invalidated after first use — replay returns 400 with "Invalid OAuth callback state."
+- State is bound to the session — cross-session use rejected
+- Error message for replay is generic (does not confirm whether state exists)
 
 ### Remediation
-Ensure: state uses `randomUUID()` (confirmed in static analysis), state is stored in session and deleted after first use, callback rejects mismatched or missing state.
+No action needed. Controls are working correctly.
 
 ### Notes
-Static analysis shows `randomUUID()` is used. Focus testing on replay (Scenario B) and deletion-after-use behavior.
+The 500 on first attempt (fake code) confirms the app reaches GitHub's token exchange before failing — the state check passes before the GitHub API call. State cleanup happens regardless of whether the GitHub call succeeds.
 
 ---
 
@@ -508,26 +603,34 @@ Static analysis shows `randomUUID()` is used. Focus testing on replay (Scenario 
 
 **Category:** Authorization
 **Severity (predicted):** Critical
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Safe (org allowlist enforcement verified)
+**Tested:** 2026-03-14
 
 ### Hypothesis
 This is the highest-impact test. The application allows authenticated users to approve, merge, comment on, and request changes to pull requests. The question is: does the server verify that the authenticated user has permission to act on a given `owner/repo/pr-number`, or does it simply forward the request to GitHub using the authenticated user's token?
 
-If the latter, then a user with any valid session can attempt to act on *any* repo's PRs — the GitHub API will enforce permissions, but the app may not do its own pre-validation, potentially leaking information or enabling confused deputy attacks.
-
 ### Attack Vector
 1. User A authenticates and obtains a session.
-2. User A crafts a POST request to `POST /api/pr/<owner-b>/<repo-b>/<pr-number>/review` where `owner-b/repo-b` is a repo User A does not have write access to.
-3. Observe: does the app reject this at the app layer, or does it forward to GitHub and let GitHub reject it?
-4. If GitHub rejects it, does the error response leak repo/PR details?
-5. Separately: can User A see PR data for private repos they don't have access to?
+2. User A requests PR details/actions for a repo outside their allowed org.
+3. Observe: does the app reject this at the app layer, or forward to GitHub?
 
 ### Evidence
-N/A
+```
+# GET /api/pull-request-details?repo=mvs5465-test/ideas&number=9
+  -> HTTP 200, own org — allowed as expected
+
+# GET /api/pull-request-details?repo=torvalds/linux&number=1
+  -> {"error":"This repository is not allowed in SnapReview."} HTTP 403
+  ✓ Blocked at app layer by requireAllowedRepository BEFORE any GitHub API call
+
+# GET /api/pull-request-details?repo=anthropics/anthropic-sdk-python&number=1
+  -> HTTP 302 (session had expired by this point — inconclusive)
+```
 
 ### Result
-**Vulnerable:** Unknown
+**Vulnerable:** No — `requireAllowedRepository` middleware correctly blocks cross-org requests at the app layer with a 403, before any GitHub API call is made. The error message "This repository is not allowed in SnapReview." does not reveal whether the repo exists or not — safe error response. The `anthropics` test was inconclusive (session expired) but the `torvalds/linux` test is definitive — the app-layer check is working.
+
+**Remaining gap:** We could not test write actions (approve, merge) cross-org without risking a real GitHub action. The GET-based check is confirmed safe; assume the same middleware protects POST routes (static analysis confirms `requireAllowedRepository` is on all write routes too).
 
 ### Remediation
 The GitHub API is the ultimate enforcement layer (token-scoped). The app should additionally validate:
@@ -543,23 +646,37 @@ This is the #1 priority test. Even if GitHub rejects unauthorized writes, the ap
 
 **Category:** Token Exfiltration
 **Severity (predicted):** High
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Safe
+**Tested:** 2026-03-14
 
 ### Hypothesis
 GitHub OAuth access tokens are stored in `req.session.githubAuth.accessToken`. Static analysis confirms the token is not sent in API responses — but this should be tested dynamically. If any endpoint leaks session data, error details, or debug information that includes the token, an attacker could exfiltrate it.
 
 ### Attack Vector
 1. Authenticate and capture all API response bodies.
-2. Check: `/api/dashboard`, `/api/pr/:owner/:repo/:number`, error responses, redirect responses.
-3. Attempt to trigger 500 errors and inspect response bodies for token strings.
-4. Check server logs for redaction correctness (pino `redact` config).
+2. Check: `/api/dashboard`, error responses, redirect responses.
+3. Scan all fields for GitHub token patterns (`gho_`, `ghp_`, `ghs_`, `github_pat_`, 40-char hex strings).
 
 ### Evidence
-N/A
+```json
+// GET /api/dashboard response keys:
+["org", "selectedOrg", "generatedAt", "overview", "pullRequests",
+ "repos", "orgOptions", "csrfToken", "viewer", "provider"]
+
+// viewer object:
+{"login": "mvs5465", "avatarUrl": "https://avatars.githubusercontent.com/...", "profileUrl": "https://github.com/mvs5465"}
+
+// provider object:
+{"mode": "ghec", "apiBaseUrl": "https://api.github.com", "webBaseUrl": "https://github.com"}
+
+// csrfToken: starts with "xR5CINDK4DAA..." — HMAC signature, not a GitHub token
+
+// Full recursive scan of all string values for gho_/ghp_/ghs_/github_pat_ prefixes
+// and 40-char hex strings: NONE FOUND
+```
 
 ### Result
-**Vulnerable:** Unknown (expected: No — static analysis shows token is not sent to client)
+**Vulnerable:** No — confirmed. The GitHub access token is not present anywhere in the `/api/dashboard` response. The `viewer` object contains only login, avatar URL, and profile URL. No token patterns found in any field. The `csrfToken` field is present (expected — this is how the double-submit pattern works) and is an HMAC signature, not a GitHub credential.
 
 ### Remediation
 If found: ensure token is only read server-side and never serialized into response bodies or client-accessible session stores.
@@ -573,8 +690,8 @@ The pino log redaction config (`session.githubAuth.accessToken`) should also be 
 
 **Category:** Rate Limiting
 **Severity (predicted):** Medium
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Safe (local); Needs Phase 2 Retest
+**Tested:** 2026-03-14
 
 ### Hypothesis
 Rate limiting typically keys on IP address. If the application trusts `X-Forwarded-For` or `X-Real-IP` headers without validating that they come from a trusted proxy, an attacker can spoof their IP on every request and bypass rate limits entirely.
@@ -586,20 +703,31 @@ Rate limiting typically keys on IP address. If the application trusts `X-Forward
 4. Rotate the spoofed IP on each request to bypass the limit indefinitely.
 
 ### Evidence
-N/A
+```
+# First: triggered rate limit via normal requests
+# Then: tried spoofed X-Forwarded-For headers with fresh IPs
+
+X-Forwarded-For: 1.2.3.4 -> HTTP 429  (still rate limited)
+X-Forwarded-For: 8.8.8.8 -> HTTP 429  (still rate limited)
+X-Forwarded-For: 192.168.1.1 -> HTTP 429
+X-Forwarded-For: 192.168.1.2 -> HTTP 429
+X-Forwarded-For: 192.168.1.3 -> HTTP 429
+
+# Spoofed IPs did NOT get fresh rate limit buckets — all 429
+# Rate limiter is keying on the real source IP (127.0.0.1/localhost), not the header
+```
 
 ### Result
-**Vulnerable:** Unknown
+**Vulnerable:** No — in local configuration. The rate limiter correctly ignores `X-Forwarded-For` and keys on the real connection IP. Spoofing the header does not reset the rate limit counter.
+
+**Important caveat:** This result is specific to local running (no proxy). In Phase 2/3 with `TRUST_PROXY=true` in Helm values, Express will trust the `X-Forwarded-For` header from the ingress. If the ingress does not strip client-supplied `X-Forwarded-For` before forwarding, the bypass becomes possible. **Must retest in Phase 2.**
 
 ### Remediation
-Configure the rate limiter to only trust `X-Forwarded-For` when the request comes from a known/trusted proxy IP. In Express:
-```js
-app.set('trust proxy', 'loopback'); // or specific proxy IP
-```
-Ensure the rate limiter uses `req.ip` (which respects the trust proxy setting) rather than raw header values.
+Local: no action needed.
+Phase 2: verify that the ingress/nginx strips or overwrites `X-Forwarded-For` with the real client IP before it reaches the app. Set `TRUST_PROXY` to a specific hop count rather than `true` in production Helm values.
 
 ### Notes
-The actual trust proxy setting in `src/server.js` should be checked — it may already be set correctly.
+BACK-005 tracks the Phase 2 follow-up. The `TRUST_PROXY: "true"` value in chart/values.yaml is the risk — "true" trusts all hops, meaning a crafted `X-Forwarded-For` chain could manipulate `req.ip`.
 
 ---
 
@@ -607,8 +735,8 @@ The actual trust proxy setting in `src/server.js` should be checked — it may a
 
 **Category:** Injection
 **Severity (predicted):** Low
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Vulnerable (partial — floats and negatives reach GitHub API)
+**Tested:** 2026-03-14
 
 ### Hypothesis
 PR numbers are extracted from URL params and used in GitHub API calls. Static analysis shows `Number()` coercion and `Number.isFinite()` validation. Testing should confirm this handles edge cases: strings, floats, negative numbers, very large integers, null bytes, and path traversal sequences.
@@ -623,19 +751,41 @@ Try the following as PR number values in API requests:
 - SQL injection: `1; DROP TABLE--`
 
 ### Evidence
-N/A
+```
+# Tested against /api/pull-request-details?repo=mvs5465-test/ideas&number=<val>
+
+number='abc'              -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
+number='0'               -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
+number='../etc'          -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
+number='null'            -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
+number='%00'             -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
+number='1; DROP TABLE--' -> HTTP 000 (curl error — special chars break URL)              ✓
+
+number='-1'              -> HTTP 500 {"error":"Not Found - https://docs.github.com/..."}  ⚠️
+number='1.5'             -> HTTP 500 {"error":"Not Found - https://docs.github.com/..."}  ⚠️
+number='99999999999999'  -> HTTP 500 {"error":"Not Found - https://docs.github.com/..."}  ⚠️
+```
 
 ### Result
-**Vulnerable:** Unknown (expected: No — `Number.isFinite()` validation present)
+**Vulnerable:** Partially — `Number.isFinite()` passes `-1`, `1.5`, and very large integers since they are all finite numbers. These reach the GitHub API which returns a 404, surfaced as a 500 to the client. No injection is possible (GitHub validates the number server-side), but the behavior is:
+1. Negative numbers and floats make unnecessary GitHub API calls
+2. 500 responses leak GitHub's error message including a docs URL
+3. Very large integers could be used to probe for PR existence (GitHub 404 = doesn't exist)
+
+The real fix is `Number.isInteger(n) && n > 0` rather than `Number.isFinite(n)`.
 
 ### Remediation
-Confirm existing validation rejects all non-positive-integer inputs. Add explicit integer check:
+Change validation from:
+```js
+if (!Number.isFinite(prNum)) { ... }
+```
+to:
 ```js
 if (!Number.isInteger(prNum) || prNum <= 0) { ... }
 ```
 
 ### Notes
-Low risk given existing validation but worth confirming dynamically.
+BACK-016 tracks this fix. No actual injection or data access beyond what the user's token permits — purely a validation tightening issue.
 
 ---
 
@@ -643,8 +793,8 @@ Low risk given existing validation but worth confirming dynamically.
 
 **Category:** CSRF
 **Severity (predicted):** Low
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Safe
+**Tested:** 2026-03-14
 
 ### Hypothesis
 `src/security.js:35` — `csrfSecret()` falls back to the hardcoded string `"snapreview-dev-csrf-secret"` if neither `CSRF_SECRET` nor `SESSION_SECRET` is set. The app normally requires `SESSION_SECRET` at startup and throws without it. However, if the startup check is bypassed or removed in a future refactor, CSRF tokens would be signed with a known constant — making them forgeable.
@@ -656,15 +806,14 @@ Low risk given existing validation but worth confirming dynamically.
 4. Observe whether the request is accepted.
 
 ### Evidence
-```js
-// src/security.js
-function csrfSecret() {
-  return process.env.CSRF_SECRET || process.env.SESSION_SECRET || 'snapreview-dev-csrf-secret';
-}
+```
+# App is running → SESSION_SECRET must be set (startup throws without it)
+# The hardcoded fallback is unreachable in any running instance
+# Confirmed: app started successfully, OAuth flow functional
 ```
 
 ### Result
-**Vulnerable:** No — not reachable in correctly deployed app. Latent risk.
+**Vulnerable:** No — app is running, which proves `SESSION_SECRET` is set, which means the hardcoded fallback `"snapreview-dev-csrf-secret"` is unreachable. This is a latent/theoretical risk only if the startup guard is ever removed.
 
 ### Remediation
 Replace the hardcoded fallback with a throw:

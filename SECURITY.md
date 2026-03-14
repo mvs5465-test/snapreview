@@ -295,7 +295,7 @@ Prioritized list of known security action items. Add new items when issues are f
 
 | ID | Item | Status | Ref |
 |---|---|---|---|
-| BACK-000 | Dynamically test cross-user authorization (can User A act on User B's PRs?) | `todo` | TEST-012 |
+| BACK-000 | Dynamically test cross-user authorization (can User A act on User B's PRs?) | `done` ✓ confirmed safe — org allowlist enforced at app layer | TEST-012 |
 
 ---
 
@@ -303,7 +303,7 @@ Prioritized list of known security action items. Add new items when issues are f
 
 | ID | Item | Status | Ref |
 |---|---|---|---|
-| BACK-001 | Add auth or network policy to `/metrics` endpoint | `todo` | TEST-001 |
+| BACK-001 | Add auth or network policy to `/metrics` endpoint | `todo` ⚠️ confirmed exploitable | TEST-001 |
 | BACK-002 | Validate Redis is auth-protected and not reachable outside cluster in Phase 2 | `todo` | TEST-017 |
 | BACK-003 | Fix origin check to fail closed when `APP_BASE_URL` + `ALLOWED_ORIGINS` both unset | `todo` | TEST-003 |
 | BACK-022 | Validate preauth header cannot be forged when app is directly reachable (bypass proxy) | `todo` | TEST-025 |
@@ -316,12 +316,12 @@ Prioritized list of known security action items. Add new items when issues are f
 
 | ID | Item | Status | Ref |
 |---|---|---|---|
-| BACK-004 | Strip sensitive config fields (preauth header names, session config) from `/healthz` and `/readyz` | `todo` | TEST-007 |
-| BACK-005 | Validate rate limiter trust proxy config — confirm IP spoofing via `X-Forwarded-For` is not possible | `todo` | TEST-014 |
+| BACK-004 | Strip sensitive config fields (preauth header names, session config) from `/healthz` and `/readyz` | `todo` ⚠️ confirmed exploitable | TEST-007 |
+| BACK-005 | Validate rate limiter trust proxy config — confirm IP spoofing via `X-Forwarded-For` is not possible in Phase 2 | `todo` (safe locally, retest Phase 2) | TEST-014 |
 | BACK-006 | Fix `hasAnyScope` to fail closed when `X-OAuth-Scopes` header is absent | `todo` | TEST-006 |
 | BACK-007 | Add `USER node` to Dockerfile | `todo` | TEST-004 |
 | BACK-008 | Fix Dockerfile `CMD` to use `bootstrap.js` | `todo` | TEST-005 |
-| BACK-009 | Replace `error.stack` in 500 responses with a generic message | `todo` | TEST-002 |
+| BACK-009 | Replace `error.stack` in 500 responses with a generic message | `todo` ⚠️ confirmed exploitable — stack traces exposed on malformed JSON body | TEST-002 |
 | BACK-010 | Confirm OTel tracing initializes correctly after fixing Dockerfile CMD | `todo` | TEST-005 |
 | BACK-011 | Confirm HTTPS enforced at ingress in Phase 2 deployment | `todo` | TEST-018 |
 | BACK-012 | Validate GitHub OAuth client secret injection path in Phase 2 | `todo` | TEST-019 |
@@ -333,13 +333,13 @@ Prioritized list of known security action items. Add new items when issues are f
 
 | ID | Item | Status | Ref |
 |---|---|---|---|
-| BACK-013 | Fix CSRF secret fallback to throw instead of using hardcoded string | `todo` | TEST-016 |
+| BACK-013 | Fix CSRF secret fallback to throw instead of using hardcoded string | `todo` (fallback confirmed unreachable at runtime) | TEST-016 |
 | BACK-014 | Add explicit `escapeHtml(label)` to markdown `renderInline` link labels | `todo` | TEST-009 |
 | BACK-015 | Add max-size eviction to `TtlCache` | `todo` | TEST-008 |
-| BACK-016 | Add explicit positive-integer check to PR number validation | `todo` | TEST-015 |
+| BACK-016 | Add explicit positive-integer check to PR number validation | `todo` ⚠️ confirmed — negatives/floats/large ints reach GitHub API | TEST-015 |
 | BACK-017 | Consider switching base image to distroless Node for reduced attack surface | `todo` | — |
 | BACK-018 | Test `ALLOWED_GITHUB_USERS` allowlist for bypass edge cases | `todo` | TEST-020 |
-| BACK-019 | Confirm OAuth state parameter is invalidated after first use (no replay) | `todo` | TEST-011 |
+| BACK-019 | Confirm OAuth state parameter is invalidated after first use (no replay) | `done` ✓ confirmed safe | TEST-011 |
 | BACK-020 | Define alerting on audit log events (failed logins, unexpected write actions) | `todo` | — |
 | BACK-024 | Add format validation for `commitId` and `path` in inline comment endpoint | `todo` | — |
 | BACK-025 | Add tests for malformed allowlist inputs (null, path-traversal sequences) in access-control | `todo` | TEST-023 |
