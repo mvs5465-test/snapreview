@@ -307,35 +307,6 @@ function renderPullRequests(data) {
     </label>
   `).join("");
 
-  const prCards = data.pullRequests
-    .map((pr) => `<article class="pr-card" data-pr-card data-repo-full-name="${esc(pr.repoFullName)}" data-pr-number="${pr.number}">
-      <div class="pr-card-top">
-        <div class="pr-badges">
-          <span class="badge open">${octicon("open")}Open</span>
-          <span class="${badgeClass(pr.reviewState)}">${badgeIcon(pr.reviewState)}${esc(humanizeStatus(pr.reviewState))}</span>
-          <span class="${badgeClass(pr.checksState)}">${badgeIcon(pr.checksState)}${esc(humanizeStatus(pr.checksState))}</span>
-        </div>
-        <span class="pr-number">#${pr.number}</span>
-      </div>
-      <div class="pr-card-body">
-        <div class="pr-main">
-          <h2><a href="${pr.url}" target="_blank" rel="noreferrer">${esc(pr.title)}</a></h2>
-          <div class="pr-meta-row">
-            <img class="avatar" src="${esc(pr.authorAvatarUrl)}" alt="" />
-            <p><strong>${esc(pr.author)}</strong> wants to merge <strong>${esc(pr.headBranch)}</strong> into <strong>${esc(pr.baseBranch)}</strong></p>
-          </div>
-        </div>
-        <div class="pr-meta-pills">
-          <span>${octicon("comment")} ${pr.commentCount} comments</span>
-          <span>${octicon("checks")} ${esc(humanizeStatus(pr.checksState))}</span>
-          <span>${octicon("clock")} ${formatLastActivity(pr.updatedAt, pr.idleDays)}</span>
-          <button class="details-toggle" type="button" data-details-toggle aria-expanded="false">Show details</button>
-        </div>
-      </div>
-      <section class="pr-details" data-details hidden></section>
-    </article>`)
-    .join("");
-
   return shell({
     title: "Pull Requests",
     data,
@@ -399,7 +370,18 @@ function renderPullRequests(data) {
         </div>
       </div>
       <div class="results-meta" data-results-meta>${data.pullRequests.length} pull requests</div>
-      <div class="pr-card-list" data-pr-list>${prCards}</div>
+      <section class="review-layout">
+        <aside class="queue-panel table-card">
+          <div class="queue-panel-header">
+            <div>
+              <p class="eyebrow">Review Queue</p>
+              <h2>Pick a pull request</h2>
+            </div>
+          </div>
+          <div class="pr-queue" data-pr-list></div>
+        </aside>
+        <section class="workspace-panel table-card" data-workspace></section>
+      </section>
     </section>`
   });
 }
