@@ -68,6 +68,14 @@ spec:
           value: {{ .Values.env.TRUST_PROXY | quote }}
         - name: ALLOW_SHARED_TOKEN_IN_PRODUCTION
           value: {{ .Values.env.ALLOW_SHARED_TOKEN_IN_PRODUCTION | quote }}
+        - name: ALLOWED_ORIGINS
+          value: {{ .Values.env.ALLOWED_ORIGINS | quote }}
+        - name: REQUEST_BODY_LIMIT
+          value: {{ .Values.env.REQUEST_BODY_LIMIT | quote }}
+        - name: LOGIN_RATE_LIMIT_MAX
+          value: {{ .Values.env.LOGIN_RATE_LIMIT_MAX | quote }}
+        - name: WRITE_RATE_LIMIT_MAX
+          value: {{ .Values.env.WRITE_RATE_LIMIT_MAX | quote }}
         {{- if .Values.secretEnv.name }}
         - name: GITHUB_TOKEN
           valueFrom:

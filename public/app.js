@@ -91,6 +91,13 @@
       .replaceAll('"', "&quot;");
   }
 
+  function csrfHeaders(extraHeaders = {}) {
+    return {
+      ...extraHeaders,
+      ...(state.dashboard.csrfToken ? { "X-CSRF-Token": state.dashboard.csrfToken } : {})
+    };
+  }
+
   function humanizeStatus(status) {
     return status
       .split(" ")
@@ -1291,7 +1298,9 @@
         throw new Error(data.error || "Refresh failed.");
       }
 
+      const existingCsrfToken = state.dashboard.csrfToken || null;
       state.dashboard = data;
+      state.dashboard.csrfToken = data.csrfToken || existingCsrfToken;
       if (data.orgOptions) {
         if (!state.filters.orgs.size) {
           state.filters.orgs = new Set(data.orgOptions);
@@ -1320,9 +1329,9 @@
     try {
       const response = await fetch(action === "merge" ? "/api/pull-request-merge" : "/api/pull-request-close", {
         method: "POST",
-        headers: {
+        headers: csrfHeaders({
           "Content-Type": "application/json"
-        },
+        }),
         body: JSON.stringify({
           repo: details.repoFullName,
           number: details.pullNumber
@@ -1600,9 +1609,9 @@
       try {
         const response = await fetch("/api/pull-request-inline-comment", {
           method: "POST",
-          headers: {
+          headers: csrfHeaders({
             "Content-Type": "application/json"
-          },
+          }),
           body: JSON.stringify(payload)
         });
         const result = await response.json();
@@ -1658,9 +1667,9 @@
     try {
       const response = await fetch("/api/pull-request-review", {
         method: "POST",
-        headers: {
+        headers: csrfHeaders({
           "Content-Type": "application/json"
-        },
+        }),
         body: JSON.stringify({
           repo,
           number,
@@ -1768,9 +1777,9 @@
     try {
       const response = await fetch("/api/pull-request-metadata", {
         method: "POST",
-        headers: {
+        headers: csrfHeaders({
           "Content-Type": "application/json"
-        },
+        }),
         body: JSON.stringify({
           items: stats.missing.map((pr) => ({
             repoFullName: pr.repoFullName,

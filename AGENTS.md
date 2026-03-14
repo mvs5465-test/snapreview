@@ -48,12 +48,18 @@
   - `TRUST_PROXY`
   - `REDIS_URL`
   - `SESSION_STORE_PREFIX`
+- Request-hardening knobs:
+  - `ALLOWED_ORIGINS`
+  - `REQUEST_BODY_LIMIT`
+  - `LOGIN_RATE_LIMIT_MAX`
+  - `WRITE_RATE_LIMIT_MAX`
 
 ## Working Notes
 - Use `apply_patch` for manual edits.
 - Prefer incremental PRs. The current security/production hardening path starts with observability and auditability before session-store and CSRF work.
 - `PLAN.md` is the repo-local implementation backlog for open in-repo TODO items.
 - For the planned work deployment behind an Istio VirtualService and Route 53 hostname on a VPN-only endpoint, keep proxy trust and secure-cookie behavior aligned with TLS termination instead of assuming direct app-facing HTTPS.
+- Write endpoints are expected to enforce both trusted-origin checks and CSRF headers from the review workspace.
 - If you touch observability code, verify:
   - app boot still works with no OTLP endpoint configured
   - `/metrics`, `/livez`, `/readyz`, and `/healthz` all respond

@@ -538,6 +538,13 @@ function summarizeViewerPermissions(permissions = {}) {
   };
 }
 
+function summarizeTokenScopes(headers = {}) {
+  return String(headers["x-oauth-scopes"] || headers["X-OAuth-Scopes"] || "")
+    .split(",")
+    .map((scope) => scope.trim())
+    .filter(Boolean);
+}
+
 export async function getPullRequestDetails(org, repoFullName, pullNumber, authToken = process.env.GITHUB_TOKEN) {
   return observeGithubOperation(
     "get_pull_request_details",
@@ -677,6 +684,39 @@ export async function getPullRequestMetadataBatch(items, authToken = process.env
       getPullRequestMetadata(octokit, item.repoFullName, item.pullNumber, branchProtectionCache)
     );
   });
+}
+
+export async function getPullRequestWriteContext(repoFullName, pullNumber, authToken = process.env.GITHUB_TOKEN) {
+  return observeGithubOperation(
+    "get_pull_request_write_context",
+    {
+      "github.repo_full_name": repoFullName,
+      "github.pull_number": pullNumber
+    },
+    async () => {
+      const octokit = createOctokit(authToken);
+      const { owner, repo } = toOwnerRepo(repoFullName);
+      const response = await octokit.pulls.get({
+        owner,
+        repo,
+        pull_number: pullNumber
+      });
+
+      return {
+        repoFullName,
+        pullNumber,
+        state: response.data.state || "open",
+        merged: Boolean(response.data.merged),
+        draft: Boolean(response.data.draft),
+        author: response.data.user?.login || "unknown",
+        repoPrivate: Boolean(response.data.base.repo?.private),
+        mergeable: response.data.mergeable,
+        mergeableState: response.data.mergeable_state || "unknown",
+        viewerPermissions: summarizeViewerPermissions(response.data.base.repo?.permissions),
+        tokenScopes: summarizeTokenScopes(response.headers)
+      };
+    }
+  );
 }
 
 export function getGithubProviderConfig() {
