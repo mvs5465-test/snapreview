@@ -1,3 +1,5 @@
+import { renderSyntaxHighlightedLine } from "/syntax-highlight.js";
+
 (function () {
   const page = document.body.dataset.page;
   if (page !== "pull-requests") {
@@ -890,6 +892,12 @@
             ? " "
             : "";
       const lineText = line.commentable ? line.text.slice(1) : line.text;
+      const syntax = line.commentable ? renderSyntaxHighlightedLine(lineText || " ", file.filename) : null;
+      const lineTextHtml = line.commentable
+        ? syntax.html
+        : escapeHtml(lineText || " ");
+      const syntaxAttribute = syntax?.language ? ` data-syntax-language="${escapeHtml(syntax.language)}"` : "";
+      const syntaxClass = syntax?.language ? " patch-line-text-syntax" : "";
 
       return `<div class="patch-line patch-${line.kind}" data-patch-line>
         <div class="patch-line-gutter">
@@ -898,7 +906,7 @@
         </div>
         <button class="patch-line-code" type="button"${line.commentable ? ' data-inline-comment-focus' : " disabled"}>
           <span class="patch-line-symbol patch-line-symbol-${line.kind}" aria-hidden="true">${escapeHtml(lineSymbol || " ")}</span>
-          <span class="patch-line-text">${escapeHtml(lineText || " ")}</span>
+          <span class="patch-line-text${syntaxClass}"${syntaxAttribute}>${lineTextHtml}</span>
         </button>
         ${line.commentable ? '<button class="inline-comment-trigger" type="button" data-inline-comment-trigger aria-label="Add inline comment"><span class="octicon">' + iconSvg.comment + '</span></button>' : '<span class="inline-comment-trigger-spacer"></span>'}
         <div class="patch-line-thread">
