@@ -1,12 +1,30 @@
 import { randomUUID } from "node:crypto";
 import pino from "pino";
 import pinoHttp from "pino-http";
+import { context, trace } from "@opentelemetry/api";
 import { appVersion, serviceName } from "./app-meta.js";
 import { recordAuditEvent } from "./metrics.js";
+
+function activeTraceFields() {
+  const activeSpan = trace.getSpan(context.active());
+  const spanContext = activeSpan?.spanContext();
+  if (!spanContext?.traceId || !spanContext?.spanId) {
+    return {};
+  }
+
+  return {
+    trace_id: spanContext.traceId,
+    span_id: spanContext.spanId,
+    trace_flags: spanContext.traceFlags.toString(16).padStart(2, "0")
+  };
+}
 
 export const logger = pino({
   level: process.env.LOG_LEVEL || "info",
   timestamp: pino.stdTimeFunctions.isoTime,
+  mixin() {
+    return activeTraceFields();
+  },
   base: {
     service: serviceName,
     version: appVersion,
@@ -66,6 +84,9 @@ export const requestLogger = pinoHttp({
       ...object,
       err: error
     };
+  },
+  customProps() {
+    return activeTraceFields();
   },
   serializers: {
     req(req) {

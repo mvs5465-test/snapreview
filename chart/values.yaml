@@ -5,7 +5,8 @@ image:
   tag: "main"
   pullPolicy: Always
 
-nameOverride: ""
+# Preserve existing release resource names during the chart rename unless a deploy explicitly opts in.
+nameOverride: "octo-pane"
 fullnameOverride: ""
 
 service:

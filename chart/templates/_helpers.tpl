@@ -1,14 +1,14 @@
 {{/*
 Expand the name of the chart.
 */}}
-{{- define "octo-pane.name" -}}
+{{- define "snapreview.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
 {{/*
 Create a default fully qualified app name.
 */}}
-{{- define "octo-pane.fullname" -}}
+{{- define "snapreview.fullname" -}}
 {{- if .Values.fullnameOverride }}
 {{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
 {{- else }}
@@ -24,16 +24,16 @@ Create a default fully qualified app name.
 {{/*
 Create chart name and version as used by the chart label.
 */}}
-{{- define "octo-pane.chart" -}}
+{{- define "snapreview.chart" -}}
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
 {{/*
 Common labels
 */}}
-{{- define "octo-pane.labels" -}}
-helm.sh/chart: {{ include "octo-pane.chart" . }}
-{{ include "octo-pane.selectorLabels" . }}
+{{- define "snapreview.labels" -}}
+helm.sh/chart: {{ include "snapreview.chart" . }}
+{{ include "snapreview.selectorLabels" . }}
 {{- if .Chart.AppVersion }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 {{- end }}
@@ -43,7 +43,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{/*
 Selector labels
 */}}
-{{- define "octo-pane.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "octo-pane.name" . }}
+{{- define "snapreview.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "snapreview.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}

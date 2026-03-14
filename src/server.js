@@ -1,6 +1,7 @@
 import "./env.js";
 import express from "express";
 import { randomUUID } from "node:crypto";
+import { context, SpanStatusCode, trace } from "@opentelemetry/api";
 import { appVersion, serviceName } from "./app-meta.js";
 import {
   closePullRequest,
@@ -22,6 +23,7 @@ import { configureSession, regenerateSession, saveSession } from "./session.js";
 
 const app = express();
 const port = Number(process.env.PORT || 8080);
+const serverTracer = trace.getTracer("snapreview-server");
 const org = process.env.GITHUB_ORG;
 const configuredOrgs = (process.env.GITHUB_ORGS || org)
   .split(",")
@@ -68,12 +70,84 @@ if (authConfigPresent && !authEnabled) {
 }
 const sessionState = await configureSession(app, { authEnabled, authEnv });
 
+async function withServerSpan(name, attributes, fn) {
+  const span = serverTracer.startSpan(name, { attributes });
+
+  try {
+    const result = await context.with(trace.setSpan(context.active(), span), () => fn(span));
+    span.setStatus({ code: SpanStatusCode.OK });
+    return result;
+  } catch (error) {
+    span.recordException(error);
+    span.setStatus({
+      code: SpanStatusCode.ERROR,
+      message: error.message
+    });
+    throw error;
+  } finally {
+    span.end();
+  }
+}
+
 function esc(value) {
   return String(value)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function themeStorageScript() {
+  const storageKey = "snapreview-theme";
+  const legacyStorageKey = "octo-pane-theme";
+  return `(() => {
+    const button = document.querySelector("[data-theme-toggle]");
+    const icon = button?.querySelector("[data-theme-toggle-icon]");
+    const root = document.documentElement;
+    const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
+
+    function readTheme() {
+      const currentTheme = localStorage.getItem("${storageKey}");
+      if (currentTheme) {
+        return currentTheme;
+      }
+
+      const legacyTheme = localStorage.getItem("${legacyStorageKey}");
+      if (legacyTheme) {
+        localStorage.setItem("${storageKey}", legacyTheme);
+        localStorage.removeItem("${legacyStorageKey}");
+        return legacyTheme;
+      }
+
+      return null;
+    }
+
+    function applyTheme(theme) {
+      root.dataset.theme = theme;
+      if (button) {
+        const nextLabel = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+        button.setAttribute("aria-label", nextLabel);
+        button.setAttribute("title", nextLabel);
+      }
+      if (icon) {
+        icon.textContent = theme === "dark" ? "☀" : "☾";
+      }
+    }
+
+    applyTheme(readTheme() || (prefersDark.matches ? "dark" : "light"));
+
+    button?.addEventListener("click", () => {
+      const nextTheme = root.dataset.theme === "dark" ? "light" : "dark";
+      localStorage.setItem("${storageKey}", nextTheme);
+      applyTheme(nextTheme);
+    });
+
+    prefersDark.addEventListener("change", (event) => {
+      if (!localStorage.getItem("${storageKey}")) {
+        applyTheme(event.matches ? "dark" : "light");
+      }
+    });
+  })();`;
 }
 
 function formatRelativeDays(days) {
@@ -414,42 +488,7 @@ function shell({ title, content, data }) {
       </main>
       <script type="application/json" id="initial-dashboard-data">${serializeJsonForHtml(data)}</script>
       <script src="/app.js"></script>
-      <script>
-        (() => {
-          const storageKey = "octo-pane-theme";
-          const button = document.querySelector("[data-theme-toggle]");
-          const icon = button?.querySelector("[data-theme-toggle-icon]");
-          const root = document.documentElement;
-          const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
-
-          function applyTheme(theme) {
-            root.dataset.theme = theme;
-            if (button) {
-              const nextLabel = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
-              button.setAttribute("aria-label", nextLabel);
-              button.setAttribute("title", nextLabel);
-            }
-            if (icon) {
-              icon.textContent = theme === "dark" ? "☀" : "☾";
-            }
-          }
-
-          const savedTheme = localStorage.getItem(storageKey);
-          applyTheme(savedTheme || (prefersDark.matches ? "dark" : "light"));
-
-          button?.addEventListener("click", () => {
-            const nextTheme = root.dataset.theme === "dark" ? "light" : "dark";
-            localStorage.setItem(storageKey, nextTheme);
-            applyTheme(nextTheme);
-          });
-
-          prefersDark.addEventListener("change", (event) => {
-            if (!localStorage.getItem(storageKey)) {
-              applyTheme(event.matches ? "dark" : "light");
-            }
-          });
-        })();
-      </script>
+      <script>${themeStorageScript()}</script>
     </body>
   </html>`;
 }
@@ -565,34 +604,39 @@ function combineDashboards(dashboards, selectedOrg) {
 
 async function loadData(req, res) {
   try {
-    const accessToken = getAccessToken(req);
-    if (!accessToken) {
-      throw new Error("No GitHub access token available.");
-    }
+    return await withServerSpan("snapreview.load_data", {
+      "snapreview.include_advanced_metadata": req.query.includeAdvancedMetadata === "1",
+      "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "shared-token"
+    }, async () => {
+      const accessToken = getAccessToken(req);
+      if (!accessToken) {
+        throw new Error("No GitHub access token available.");
+      }
 
-    const availableOrgs = await getAccessibleOrgs(accessToken, configuredOrgs);
-    const requestedOrg = String(req.query.org || "all");
-    const selectedOrg = requestedOrg === "all"
-      ? "all"
-      : availableOrgs.includes(requestedOrg)
-        ? requestedOrg
-        : (configuredOrgs[0] || availableOrgs[0] || "all");
+      const availableOrgs = await getAccessibleOrgs(accessToken, configuredOrgs);
+      const requestedOrg = String(req.query.org || "all");
+      const selectedOrg = requestedOrg === "all"
+        ? "all"
+        : availableOrgs.includes(requestedOrg)
+          ? requestedOrg
+          : (configuredOrgs[0] || availableOrgs[0] || "all");
 
-    const orgsToLoad = selectedOrg === "all"
-      ? availableOrgs
-      : [selectedOrg];
+      const orgsToLoad = selectedOrg === "all"
+        ? availableOrgs
+        : [selectedOrg];
 
-    const includeAdvancedMetadata = req.query.includeAdvancedMetadata === "1";
-    const dashboards = await Promise.all(
-      orgsToLoad.map((orgName) => getDashboardData(orgName, accessToken, { includeAdvancedMetadata }))
-    );
-    const data = combineDashboards(dashboards, selectedOrg);
-    data.orgOptions = availableOrgs;
-    data.csrfToken = req.csrfToken || null;
-    if (authEnabled && req.session?.githubAuth?.viewer) {
-      data.viewer = req.session.githubAuth.viewer;
-    }
-    return data;
+      const includeAdvancedMetadata = req.query.includeAdvancedMetadata === "1";
+      const dashboards = await Promise.all(
+        orgsToLoad.map((orgName) => getDashboardData(orgName, accessToken, { includeAdvancedMetadata }))
+      );
+      const data = combineDashboards(dashboards, selectedOrg);
+      data.orgOptions = availableOrgs;
+      data.csrfToken = req.csrfToken || null;
+      if (authEnabled && req.session?.githubAuth?.viewer) {
+        data.viewer = req.session.githubAuth.viewer;
+      }
+      return data;
+    });
   } catch (error) {
     req.log.error({ err: error }, "failed to load dashboard data");
     res.status(500).send(`<!DOCTYPE html><html><body><pre>${esc(error.stack || error.message)}</pre></body></html>`);
@@ -655,40 +699,45 @@ app.get("/auth/callback", loginRateLimiter, async (req, res) => {
   delete req.session.oauthState;
 
   try {
-    const tokenResponse = await fetch(oauthAccessTokenUrl(), {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/x-www-form-urlencoded"
-      },
-      body: new URLSearchParams({
-        client_id: authEnv.clientId,
-        client_secret: authEnv.clientSecret,
-        code: String(code),
-        redirect_uri: callbackUrl()
-      })
+    await withServerSpan("snapreview.oauth_callback", {
+      "snapreview.provider_mode": provider.mode
+    }, async (span) => {
+      const tokenResponse = await fetch(oauthAccessTokenUrl(), {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        body: new URLSearchParams({
+          client_id: authEnv.clientId,
+          client_secret: authEnv.clientSecret,
+          code: String(code),
+          redirect_uri: callbackUrl()
+        })
+      });
+
+      const tokenJson = await tokenResponse.json();
+      if (!tokenResponse.ok || !tokenJson.access_token) {
+        throw new Error(tokenJson.error_description || tokenJson.error || "OAuth token exchange failed.");
+      }
+
+      const viewer = await getAuthenticatedViewer(tokenJson.access_token);
+      span.setAttribute("snapreview.viewer", viewer.login);
+      const returnTo = req.session.returnTo || "/";
+      await regenerateSession(req);
+      req.session.githubAuth = {
+        accessToken: tokenJson.access_token,
+        viewer
+      };
+      await saveSession(req);
+
+      auditLog(req, "oauth_login_success", {
+        provider: provider.mode,
+        viewer: viewer.login
+      });
+
+      res.redirect(returnTo);
     });
-
-    const tokenJson = await tokenResponse.json();
-    if (!tokenResponse.ok || !tokenJson.access_token) {
-      throw new Error(tokenJson.error_description || tokenJson.error || "OAuth token exchange failed.");
-    }
-
-    const viewer = await getAuthenticatedViewer(tokenJson.access_token);
-    const returnTo = req.session.returnTo || "/";
-    await regenerateSession(req);
-    req.session.githubAuth = {
-      accessToken: tokenJson.access_token,
-      viewer
-    };
-    await saveSession(req);
-
-    auditLog(req, "oauth_login_success", {
-      provider: provider.mode,
-      viewer: viewer.login
-    });
-
-    res.redirect(returnTo);
   } catch (error) {
     req.log.error({ err: error }, "oauth callback failed");
     auditLog(req, "oauth_login_failure", {
@@ -808,32 +857,39 @@ app.post("/api/pull-request-review", requireAuth, writeRateLimiter, requireTrust
   }
 
   try {
-    const accessToken = getAccessToken(req);
-    const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
-    const authorizationError = mutationAuthorizationError(context, "review");
-    if (authorizationError) {
-      auditLog(req, "pull_request_review", {
+    await withServerSpan("snapreview.pull_request_review", {
+      "github.repo_full_name": String(repo),
+      "github.pull_number": pullNumber,
+      "github.review_action": action,
+      "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "shared-token"
+    }, async () => {
+      const accessToken = getAccessToken(req);
+      const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
+      const authorizationError = mutationAuthorizationError(context, "review");
+      if (authorizationError) {
+        auditLog(req, "pull_request_review", {
+          repo,
+          pullNumber,
+          action,
+          error: authorizationError.message
+        }, "failure");
+        res.status(authorizationError.status).json({ error: authorizationError.message });
+        return;
+      }
+
+      const result = await submitPullRequestReview(
         repo,
         pullNumber,
         action,
-        error: authorizationError.message
-      }, "failure");
-      res.status(authorizationError.status).json({ error: authorizationError.message });
-      return;
-    }
+        String(body || "").trim(),
+        accessToken,
+        normalizedComments
+      );
 
-    const result = await submitPullRequestReview(
-      repo,
-      pullNumber,
-      action,
-      String(body || "").trim(),
-      accessToken,
-      normalizedComments
-    );
-
-    res.json({
-      ok: true,
-      review: result
+      res.json({
+        ok: true,
+        review: result
+      });
     });
   } catch (error) {
     const status = error.status === 401 || error.status === 403 ? error.status : 500;
@@ -884,37 +940,44 @@ app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requ
   }
 
   try {
-    const accessToken = getAccessToken(req);
-    const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
-    const authorizationError = mutationAuthorizationError(context, "inline-comment");
-    if (authorizationError) {
-      auditLog(req, "pull_request_inline_comment", {
+    await withServerSpan("snapreview.pull_request_inline_comment", {
+      "github.repo_full_name": String(repo),
+      "github.pull_number": pullNumber,
+      "github.path": String(path),
+      "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "shared-token"
+    }, async () => {
+      const accessToken = getAccessToken(req);
+      const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
+      const authorizationError = mutationAuthorizationError(context, "inline-comment");
+      if (authorizationError) {
+        auditLog(req, "pull_request_inline_comment", {
+          repo,
+          pullNumber,
+          path,
+          error: authorizationError.message
+        }, "failure");
+        res.status(authorizationError.status).json({ error: authorizationError.message });
+        return;
+      }
+
+      const result = await submitInlinePullRequestComment(
         repo,
         pullNumber,
-        path,
-        error: authorizationError.message
-      }, "failure");
-      res.status(authorizationError.status).json({ error: authorizationError.message });
-      return;
-    }
+        {
+          body: normalizedBody,
+          commitId: String(commitId),
+          path: String(path),
+          position: hasPosition ? diffPosition : undefined,
+          line: hasPosition ? undefined : targetLine,
+          side: hasPosition ? undefined : normalizedSide
+        },
+        accessToken
+      );
 
-    const result = await submitInlinePullRequestComment(
-      repo,
-      pullNumber,
-      {
-        body: normalizedBody,
-        commitId: String(commitId),
-        path: String(path),
-        position: hasPosition ? diffPosition : undefined,
-        line: hasPosition ? undefined : targetLine,
-        side: hasPosition ? undefined : normalizedSide
-      },
-      accessToken
-    );
-
-    res.json({
-      ok: true,
-      comment: result
+      res.json({
+        ok: true,
+        comment: result
+      });
     });
   } catch (error) {
     const status = error.status === 401 || error.status === 403 ? error.status : 500;
@@ -951,21 +1014,27 @@ app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTruste
   }
 
   try {
-    const accessToken = getAccessToken(req);
-    const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
-    const authorizationError = mutationAuthorizationError(context, "merge");
-    if (authorizationError) {
-      auditLog(req, "pull_request_merge", {
-        repo,
-        pullNumber,
-        error: authorizationError.message
-      }, "failure");
-      res.status(authorizationError.status).json({ error: authorizationError.message });
-      return;
-    }
+    await withServerSpan("snapreview.pull_request_merge", {
+      "github.repo_full_name": String(repo),
+      "github.pull_number": pullNumber,
+      "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "shared-token"
+    }, async () => {
+      const accessToken = getAccessToken(req);
+      const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
+      const authorizationError = mutationAuthorizationError(context, "merge");
+      if (authorizationError) {
+        auditLog(req, "pull_request_merge", {
+          repo,
+          pullNumber,
+          error: authorizationError.message
+        }, "failure");
+        res.status(authorizationError.status).json({ error: authorizationError.message });
+        return;
+      }
 
-    const result = await mergePullRequest(String(repo), pullNumber, accessToken);
-    res.json(result);
+      const result = await mergePullRequest(String(repo), pullNumber, accessToken);
+      res.json(result);
+    });
   } catch (error) {
     const status = error.status === 401 || error.status === 403 ? error.status : 500;
     const message = error.status === 401
@@ -999,21 +1068,27 @@ app.post("/api/pull-request-close", requireAuth, writeRateLimiter, requireTruste
   }
 
   try {
-    const accessToken = getAccessToken(req);
-    const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
-    const authorizationError = mutationAuthorizationError(context, "close");
-    if (authorizationError) {
-      auditLog(req, "pull_request_close", {
-        repo,
-        pullNumber,
-        error: authorizationError.message
-      }, "failure");
-      res.status(authorizationError.status).json({ error: authorizationError.message });
-      return;
-    }
+    await withServerSpan("snapreview.pull_request_close", {
+      "github.repo_full_name": String(repo),
+      "github.pull_number": pullNumber,
+      "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "shared-token"
+    }, async () => {
+      const accessToken = getAccessToken(req);
+      const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
+      const authorizationError = mutationAuthorizationError(context, "close");
+      if (authorizationError) {
+        auditLog(req, "pull_request_close", {
+          repo,
+          pullNumber,
+          error: authorizationError.message
+        }, "failure");
+        res.status(authorizationError.status).json({ error: authorizationError.message });
+        return;
+      }
 
-    const result = await closePullRequest(String(repo), pullNumber, accessToken);
-    res.json(result);
+      const result = await closePullRequest(String(repo), pullNumber, accessToken);
+      res.json(result);
+    });
   } catch (error) {
     const status = error.status === 401 || error.status === 403 ? error.status : 500;
     const message = error.status === 401

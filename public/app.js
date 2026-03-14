@@ -78,7 +78,8 @@
 
   state.filters.orgs = new Set(state.dashboard.orgOptions || []);
 
-  const REFRESH_STORAGE_KEY = "octo-pane-auto-refresh-seconds";
+  const REFRESH_STORAGE_KEY = "snapreview-auto-refresh-seconds";
+  const LEGACY_REFRESH_STORAGE_KEY = "octo-pane-auto-refresh-seconds";
   const MIN_REFRESH_SECONDS = 30;
   let refreshTimer = null;
   let refreshTelemetryTimer = null;
@@ -96,6 +97,22 @@
       ...extraHeaders,
       ...(state.dashboard.csrfToken ? { "X-CSRF-Token": state.dashboard.csrfToken } : {})
     };
+  }
+
+  function readRefreshStorageValue() {
+    const currentValue = localStorage.getItem(REFRESH_STORAGE_KEY);
+    if (currentValue) {
+      return currentValue;
+    }
+
+    const legacyValue = localStorage.getItem(LEGACY_REFRESH_STORAGE_KEY);
+    if (legacyValue) {
+      localStorage.setItem(REFRESH_STORAGE_KEY, legacyValue);
+      localStorage.removeItem(LEGACY_REFRESH_STORAGE_KEY);
+      return legacyValue;
+    }
+
+    return "off";
   }
 
   function humanizeStatus(status) {
@@ -1864,7 +1881,7 @@
     }
   });
 
-  const savedRefreshState = localStorage.getItem(REFRESH_STORAGE_KEY) || "off";
+  const savedRefreshState = readRefreshStorageValue();
   setAutoRefreshInterval(savedRefreshState);
   syncRefreshTelemetryUi();
   refreshTelemetryTimer = window.setInterval(syncRefreshTelemetryUi, 1000);
