@@ -29,29 +29,41 @@ resources:
 env:
   NODE_ENV: "production"
   GITHUB_MODE: "ghec"
+  # Required GitHub org slug used to scope the review queue.
   GITHUB_ORG: ""
   GITHUB_WEB_BASE_URL: ""
   GITHUB_API_BASE_URL: ""
+  # Required for OAuth login. Secret must also provide githubClientSecretKey.
   GITHUB_CLIENT_ID: ""
+  # Keep this minimal; merge/close flows still require repo-capable user tokens.
   GITHUB_OAUTH_SCOPES: "repo read:org"
+  # Deny-by-default until explicit GitHub logins are listed, e.g. "alice,bob".
   ALLOWED_GITHUB_USERS: ""
+  # Public app URL used for OAuth callback generation, e.g. "https://snapreview.example.com".
   APP_BASE_URL: ""
   CACHE_TTL_MS: "120000"
   LOG_LEVEL: "info"
   OTEL_SERVICE_NAME: "snapreview"
   OTEL_EXPORTER_OTLP_ENDPOINT: ""
   OTEL_RESOURCE_ATTRIBUTES: ""
+  # Production should stay on redis for shared session state across replicas.
   SESSION_STORE: "redis"
+  # Idle timeout in seconds; activity refreshes the cookie/session window.
   SESSION_IDLE_TIMEOUT_SECONDS: "14400"
+  # Absolute session lifetime in seconds; should be >= SESSION_IDLE_TIMEOUT_SECONDS.
   SESSION_TTL_SECONDS: "43200"
+  # Keep true behind TLS termination in production.
   SESSION_COOKIE_SECURE: "true"
+  # Set to "true" or an ingress hop count that matches the real proxy chain.
   TRUST_PROXY: "true"
+  # Optional comma-separated origins allowed to post write actions.
   ALLOWED_ORIGINS: ""
   REQUEST_BODY_LIMIT: "256kb"
   LOGIN_RATE_LIMIT_MAX: "20"
   WRITE_RATE_LIMIT_MAX: "60"
 
 secretEnv:
+  # Existing Secret that supplies the OAuth/session/Redis values below.
   name: ""
   githubClientSecretKey: "client_secret"
   sessionSecretKey: "session_secret"
