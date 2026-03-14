@@ -74,6 +74,7 @@ SnapReview manages real GitHub OAuth tokens with real write permissions (approve
 ### Key Documents
 - `BATTLEGROUNDS.md` — primary security testing log. AI-optimized format. Contains all test entries, findings, attack vectors, evidence, and remediation notes. **This is the source of truth for security testing state.**
 - `BATTLEGROUNDS_HUMAN.md` — human-friendly summary of BATTLEGROUNDS.md. Plain language, no jargon. Kept in sync with BATTLEGROUNDS.md.
+- `SECURITY.md` — three sections: Security Summary (what the app is and why it matters), Security Model (layered defense architecture with known gaps per layer), and Security Backlog (prioritized TODO list for all known security action items, identified by BACK-XXX IDs). **This is the authoritative security TODO list.**
 - `CLAUDE.md` — exists only as a redirect stub. Do not use it for instructions; read AGENTS.md instead.
 
 ### Sync Instructions for AI

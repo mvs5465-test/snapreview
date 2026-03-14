@@ -155,4 +155,10 @@ The plan is to deploy at a URL that won't be shared until it's been tested. But 
 
 ---
 
-*This document is a plain-English mirror of `BATTLEGROUNDS.md`. When tests are run and findings are updated there, this file is updated in the same commit.*
+## What Needs to Be Fixed
+
+For the full prioritized backlog of security action items, see the **Security Backlog** section in `SECURITY.md`. Items there are tracked with BACK-XXX IDs and linked back to the relevant tests here.
+
+---
+
+*This document is a plain-English mirror of `BATTLEGROUNDS.md`. When tests are run and findings are updated there, this file is updated in the same commit. The security action item backlog lives in `SECURITY.md` — update that file when items are added, started, or completed.*
