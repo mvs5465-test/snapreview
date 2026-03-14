@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-The app loads local secrets from `~/.secrets/octo-pane.json` or `~/.secrets/octo-pane.env` unless you override `OCTO_PANE_SECRETS_FILE`.
+The app loads local secrets from `~/.secrets/snapreview.json` or `~/.secrets/snapreview.env` unless you override `SNAPREVIEW_SECRETS_FILE`. Legacy `octo-pane` filenames and `OCTO_PANE_SECRETS_FILE` still work as fallback.
 
 Production deployments are expected to run behind HTTPS with OAuth enabled. The current chart defaults assume proxy-terminated TLS, secure cookies, and Redis-backed sessions.
 

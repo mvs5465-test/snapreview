@@ -10,10 +10,10 @@ This file tracks the open in-repo implementation backlog for SnapReview.
 - [x] Add request hardening: `helmet`, body-size limits, and basic rate limiting for auth and write endpoints.
 - [x] Add explicit server-side permission and scope checks before merge/close/review actions and return clearer insufficient-access errors.
 - [ ] Validate OAuth write scopes and real PR behavior for merge/close flows in a live GitHub environment.
-- [ ] Enrich traces with app-level spans around dashboard load, OAuth callback, and PR write routes.
-- [ ] Add trace/log correlation fields so logs can be pivoted from Tempo traces in Grafana.
+- [x] Enrich traces with app-level spans around dashboard load, OAuth callback, and PR write routes.
+- [x] Add trace/log correlation fields so logs can be pivoted from Tempo traces in Grafana.
 - [ ] Verify the observability pipeline end-to-end with Alloy, Loki, Mimir, and Tempo in the target cluster.
-- [ ] Rename remaining `octo-pane` identifiers, secrets, cookie names, and chart metadata to `snapreview`.
+- [x] Rename remaining `octo-pane` identifiers, secrets, cookie names, and chart metadata to `snapreview`.
 - [x] Decide whether work deployment should support shared-token mode or require OAuth-only access.
 
 ## Notes

@@ -1,5 +1,5 @@
 apiVersion: v2
-name: octo-pane
+name: snapreview
 description: Focused GitHub pull request review workspace
 type: application
 version: 0.1.0

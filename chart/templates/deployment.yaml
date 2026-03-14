@@ -1,14 +1,14 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "octo-pane.fullname" . }}
+  name: {{ include "snapreview.fullname" . }}
   labels:
-    {{- include "octo-pane.labels" . | nindent 4 }}
+    {{- include "snapreview.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
   selector:
     matchLabels:
-      {{- include "octo-pane.selectorLabels" . | nindent 6 }}
+      {{- include "snapreview.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       {{- if .Values.metrics.enabled }}
@@ -19,7 +19,7 @@ spec:
         k8s.grafana.com/metrics.portName: "http"
       {{- end }}
       labels:
-        {{- include "octo-pane.selectorLabels" . | nindent 8 }}
+        {{- include "snapreview.selectorLabels" . | nindent 8 }}
     spec:
       containers:
       - name: server
