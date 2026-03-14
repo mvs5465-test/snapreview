@@ -1,155 +1,345 @@
 # Security
 
-SnapReview is an internal GitHub pull request review workspace. The app is OAuth-only: each user signs in with their own GitHub account, and GitHub reads and write actions run with that user's access token.
+> **Note for AI agents:** This file has three sections. Keep them in sync as the app evolves:
+> - **Security Summary** — what the app is and why security matters. Update when the app's purpose or deployment context changes significantly.
+> - **Security Model** — the layered defense architecture. Update when a layer is added, removed, or its known gaps change. When new features are added (new auth layers, new config options, new middleware), update the relevant layer and add any new gaps discovered.
+> - **Security Backlog** — the prioritized list of known security action items. This is the authoritative TODO list for security work. Add items here when new issues are found (in testing or code review), update status when work is done, and remove items when they are fully resolved and verified.
+
+---
+
+## Table of Contents
+
+- [Security Summary](#security-summary)
+- [Security Model](#security-model)
+  - [Layer 1 — Network & Infrastructure](#layer-1--network--infrastructure)
+  - [Layer 2 — Pre-Authentication (Workforce Gate)](#layer-2--pre-authentication-workforce-gate)
+  - [Layer 3 — Authentication](#layer-3--authentication)
+  - [Layer 4 — Session Management](#layer-4--session-management)
+  - [Layer 5 — Authorization & Access Control](#layer-5--authorization--access-control)
+  - [Layer 6 — CSRF & Request Integrity](#layer-6--csrf--request-integrity)
+  - [Layer 7 — Output Encoding & XSS Prevention](#layer-7--output-encoding--xss-prevention)
+  - [Layer 8 — Input Validation](#layer-8--input-validation)
+  - [Layer 9 — Rate Limiting](#layer-9--rate-limiting)
+  - [Layer 10 — Secrets & Credential Management](#layer-10--secrets--credential-management)
+  - [Layer 11 — Observability & Auditability](#layer-11--observability--auditability)
+- [Security Backlog](#security-backlog)
+
+---
+
+## Security Summary
+
+SnapReview is a GitHub OAuth application that lets authenticated users manage pull requests — viewing, commenting, approving, requesting changes, and merging. It holds real GitHub OAuth tokens on behalf of multiple users and uses those tokens to perform real write operations on real repositories.
+
+**Why this app is high value to an attacker:**
+- A compromised session gives an attacker a live GitHub token scoped to a real user's account
+- That token can merge code, approve reviews, and comment on PRs in any repo the victim has write access to
+- The app may serve multiple users simultaneously, so one server-side vulnerability could expose all of their tokens
+- Write actions (merge, approve) are irreversible or hard to undo
+
+**Critical security path:**
+The single most important chain to protect is: `browser session cookie → server session → GitHub access token → GitHub write API`. Every security layer in this app exists to protect some part of that chain. If an attacker can steal a session cookie, forge a session, bypass CSRF, or exfiltrate a token from the server, they own that user's GitHub access.
+
+**Deployment context:**
+The app is designed for internal use behind a VPN or private network endpoint, not public internet exposure. It is not a multi-tenant SaaS product. Its security posture is calibrated for a small number of trusted users, not arbitrary public traffic. In Phase 3 deployment it will sit behind an oauth2-proxy/Keycloak workforce auth layer before GitHub OAuth begins.
+
+---
 
 ## Security Model
 
-The current security posture is built around:
+The app defends in layers. Each layer is described below with its purpose, how it contributes, and known gaps.
 
-- per-user GitHub OAuth
-- an explicit GitHub user allowlist
-- explicit organization and repository scope restrictions
-- optional upstream workforce pre-authentication through a trusted ingress header
-- server-side sessions
-- CSRF and trusted-origin protection on mutating routes
-- a strict Content Security Policy and URL sanitization on rendered links and images
-- rate limiting and basic HTTP hardening
-- GitHub-side permission and scope checks before write actions
-- structured logs, audit events, metrics, and traces for reviewability
-- tests that verify tokens are redacted from logs and omitted from client-facing responses
+---
 
-This is designed for an internal deployment behind controlled network boundaries, not for public multi-tenant exposure.
+### Layer 1 — Network & Infrastructure
 
-## Startup Auth Material
+**Purpose:** Restrict who can reach the app at all. The strongest defense is not letting attackers send requests in the first place.
 
-At startup, the app is expected to load a small set of server-side secrets and auth configuration into process environment variables:
+**Controls:**
+- Intended deployment behind VPN or private endpoint (Phase 3)
+- Kubernetes ingress controls external exposure (Phase 2+)
+- TLS termination at ingress layer — cookies and tokens never travel in plaintext over the network
+- `TRUST_PROXY` config aligns Express's view of client IPs with the actual ingress chain
+- No pod `securityContext` yet — container runs as root (see Backlog: BACK-007)
 
-- `GITHUB_CLIENT_ID`: identifies the OAuth application to GitHub
-- `GITHUB_CLIENT_SECRET`: proves the server is the legitimate OAuth client during code exchange
-- `SESSION_SECRET`: signs and protects the server-managed session cookie
-- `ALLOWED_GITHUB_USERS`: defines which GitHub logins are allowed to use the app
-- `ALLOWED_GITHUB_ORGS`: defines which GitHub orgs are in scope for the app
-- `ALLOWED_GITHUB_REPOSITORIES`: optionally narrows access to specific repositories inside the allowed org scope
-- `APP_BASE_URL`: defines the OAuth callback origin for the running deployment
-- `REDIS_URL`: connects the app to Redis when production session storage is enabled
-- `PREAUTH_MODE`: optionally requires a trusted upstream identity header before the app serves normal routes
-- `PREAUTH_IDENTITY_HEADER`: names the trusted upstream principal header when pre-auth mode is enabled
-- `PREAUTH_EMAIL_HEADER`: names the trusted upstream email header when pre-auth mode is enabled
-- `PREAUTH_GROUPS_HEADER`: names the trusted upstream groups header when group-based pre-auth is enabled
-- `PREAUTH_ALLOWED_GROUPS`: optionally requires at least one configured trusted group before the app serves normal routes
+**Known gaps:**
+- Phase 1 (local Node.js) has no network-layer protection — anyone on the local network can reach it
+- TLS enforcement at ingress is a deployment assumption, not enforced by app code
+- `/metrics`, `/healthz`, `/readyz`, `/livez` are unauthenticated — reachable by anyone who can reach the server (see Backlog: BACK-001, BACK-004)
+- No pod `securityContext` (`runAsNonRoot`, `readOnlyRootFilesystem`, capability drops) in Helm chart (see BACK-021)
+- "Private URL" is not a security control — see TEST-021
 
-The app boots with OAuth client credentials and session-protection secrets, then obtains per-user GitHub access tokens only after a user completes login.
+---
 
-In local development, those values may be loaded by [src/env.js](/Users/matthewschwartz/projects/github/snapreview/src/env.js). In Kubernetes, they are expected to come from Secret-backed environment variables wired by [chart/templates/deployment.yaml](/Users/matthewschwartz/projects/github/snapreview/chart/templates/deployment.yaml).
+### Layer 2 — Pre-Authentication (Workforce Gate)
 
-## Stored Data
+**Purpose:** Optional upstream identity gate that requires proof of workforce identity (via oauth2-proxy, Keycloak, Istio, etc.) *before* GitHub OAuth begins. Adds a second independent identity check in front of the entire app.
 
-The app stores a small amount of security-relevant data server-side.
+**Controls:**
+- `PREAUTH_MODE=trusted-header` enables enforcement of a trusted upstream identity header (default: `x-auth-request-user`)
+- All normal app routes return 401 without the required header when enabled
+- `PREAUTH_ALLOWED_GROUPS` optionally adds a group-level check — the upstream groups header must contain at least one allowed group; empty = allow all authenticated identities
+- Groups parsed from header support comma, space, and semicolon delimiters — case-insensitive
+- Bypass paths (`/metrics`, `/livez`, `/readyz`, `/healthz`) always skip preauth — required for k8s probes
+- Invalid `PREAUTH_MODE` values throw at startup — no silent misconfiguration
+- Preauth identity (principal, email, groups) is attached to `req.preauth` for downstream audit logging
+- Session is destroyed on preauth denial (no lingering unauthenticated sessions)
+- Preauth mode, header names, and group config counts are exposed in `/readyz` for ops visibility
+- Group denial is audit-logged with `reason: "preauth_group_not_allowed"`
 
-Access policy:
-- When `PREAUTH_MODE=trusted-header`, normal app routes require a trusted upstream identity header before GitHub login begins.
-- When `PREAUTH_ALLOWED_GROUPS` is set, the trusted upstream groups header must include at least one configured group before the request is allowed through to GitHub login.
-- The GitHub user allowlist is loaded from `ALLOWED_GITHUB_USERS`.
-- Access is deny-by-default when the allowlist is empty.
-- OAuth login is rejected for users who are not explicitly allowlisted, and existing sessions are denied if the viewer is not on the allowlist.
-- Organization access is limited to the configured org scope, and repository APIs reject repos outside the allowed org/repo policy.
+**Known gaps:**
+- **The entire layer is only as trustworthy as the ingress**: if the app is directly reachable (bypassing the proxy), an attacker can forge `x-auth-request-user: anyone` and `x-auth-request-groups: allowed-group` to pass both gates — no cryptographic verification (see TEST-025, BACK-022)
+- `PREAUTH_ALLOWED_GROUPS=""` (default) silently means "allow all authenticated identities" — operators may assume empty = deny all, same footgun as `ALLOWED_GITHUB_REPOSITORIES` (see TEST-026, BACK-026)
+- `hasPreauthIdentity` passes if *either* principal *or* email header is present — a request with only an email and no principal passes
+- All preauth header names (`preauthIdentityHeader`, `preauthEmailHeader`, `preauthGroupsHeader`) are exposed unauthenticated in `/readyz` — tells an attacker exactly which headers to forge if they can bypass the proxy (see TEST-007, BACK-004)
+- When `PREAUTH_MODE=disabled` (default), this entire layer is inactive — GitHub OAuth is the first gate
 
-Session state:
-- Managed by `express-session` in [src/session.js](/Users/matthewschwartz/projects/github/snapreview/src/session.js).
-- Each authenticated session stores `githubAuth.accessToken`, `githubAuth.viewer`, temporary `oauthState`, and `returnTo`.
-- The user's GitHub access token is stored server-side in the session record, not exposed directly to browser JavaScript, and the browser only receives an `HttpOnly` session identifier cookie.
-- Session cookies are signed and protected with `SESSION_SECRET`, use `SameSite=Lax`, and can be marked `Secure` so they are sent only over HTTPS.
-- Session lifetime is constrained by an idle timeout and an absolute timeout, which limits how long a stolen session cookie remains useful.
-- The app also redacts access tokens from structured logs in [src/logger.js](/Users/matthewschwartz/projects/github/snapreview/src/logger.js), which reduces accidental token disclosure through telemetry.
-- The remaining realistic attack paths are therefore server-side rather than frontend convenience leaks: compromise of the app process, compromise of the Redis session backend, theft of a valid session cookie, weak TLS or proxy configuration, or an upstream OAuth token theft at the GitHub/account level.
-- The browser cookie stores only the session identifier, not the full session payload.
+---
 
-CSRF state:
-- A signed CSRF token cookie is created and validated by [src/security.js](/Users/matthewschwartz/projects/github/snapreview/src/security.js).
-- That token is separate from the session payload and must match the frontend-supplied header on mutating requests.
+### Layer 3 — Authentication
 
-Cached GitHub data:
-- A short in-memory TTL cache in [src/cache.js](/Users/matthewschwartz/projects/github/snapreview/src/cache.js) and [src/github.js](/Users/matthewschwartz/projects/github/snapreview/src/github.js) reduces API churn.
-- This cache is process-local, non-durable, and not the source of truth for session state.
+**Purpose:** Ensure only real, identified GitHub users can access the app.
 
-Operational telemetry:
-- Structured logs and audit events come from [src/logger.js](/Users/matthewschwartz/projects/github/snapreview/src/logger.js).
-- Metrics come from [src/metrics.js](/Users/matthewschwartz/projects/github/snapreview/src/metrics.js).
-- Traces come from [src/tracing.js](/Users/matthewschwartz/projects/github/snapreview/src/tracing.js), [src/server.js](/Users/matthewschwartz/projects/github/snapreview/src/server.js), and [src/github.js](/Users/matthewschwartz/projects/github/snapreview/src/github.js).
-- Access tokens are redacted from logs, but logs and traces still include operational metadata such as request IDs, actor login, repo names, and PR numbers.
+**Controls:**
+- GitHub OAuth 2.0 — identity is delegated to GitHub, the app never handles passwords
+- OAuth `state` parameter (random UUID) prevents CSRF during the login flow
+- Session is regenerated after successful login — prevents session fixation
+- `ALLOWED_GITHUB_USERS` allowlist — even valid GitHub users are rejected if not explicitly permitted
+- Allowlist is deny-by-default when empty
+- Existing sessions are re-checked against the allowlist on every authenticated request — revocation takes effect at next request
+- OAuth is mandatory — app throws at startup without `CLIENT_ID`, `CLIENT_SECRET`, `SESSION_SECRET`, `APP_BASE_URL`
 
-## Sessions And Redis
+**Known gaps:**
+- OAuth state replay not yet tested — state should be invalidated after first use (see TEST-011)
+- `ALLOWED_GITHUB_USERS` allowlist bypass not yet tested — edge cases in username matching (see TEST-020)
+- No MFA enforcement — app relies on whatever MFA GitHub has configured for the user
 
-Sessions are isolated by unique session IDs and server-side storage:
+---
 
-- each browser gets its own session cookie
-- each session record is stored separately by `express-session`
-- session IDs are regenerated after successful OAuth login to reduce fixation risk
-- session records are not shared between users except through the backing store itself
+### Layer 4 — Session Management
 
-In production, Redis is the intended session store. Redis is an external prebuilt system, not code owned by this repo, and SnapReview uses it for one main security-relevant job: durable shared session storage.
+**Purpose:** Bind authenticated identity to a browser securely, and limit the blast radius if a session is stolen.
 
-That matters because:
+**Controls:**
+- `express-session` with server-side session storage (Redis in production, memory in dev)
+- Session cookie is `HttpOnly` (not accessible to JS), `SameSite=Lax`, `Secure` in production
+- Session cookie contains only a session ID — the actual session payload (including GitHub token) lives server-side
+- Idle timeout (default 4h) + absolute TTL (default 12h) limit how long a stolen cookie remains useful
+- `saveUninitialized: false` — no session created for unauthenticated requests
+- `rolling: true` — idle timeout renews on activity
+- Session regenerated after successful OAuth login — prevents session fixation
 
-- the app does not need to keep authenticated session state only in one Node process
-- multiple app replicas can share the same session backend
-- restarts do not immediately drop every active user session
-- session isolation depends partly on Redis availability and security controls
+**Local vs. production session behavior (security-relevant differences):**
 
-Redis therefore becomes part of the trusted computing base. If Redis is misconfigured or exposed, session confidentiality and integrity are at risk.
+| Property | Local (no Redis) | Production-like local (Redis) | Production (k8s) |
+|---|---|---|---|
+| Store | In-memory | Redis (`SESSION_STORE=redis`) | Redis (required) |
+| Sessions survive restart | No — all sessions wiped | Yes | Yes |
+| Multi-instance sharing | No | Yes | Yes |
+| `NODE_ENV=production` required | No | No | Yes (blocks in-memory) |
+| `SESSION_COOKIE_SECURE` | Off by default | Off by default | On (TLS assumed) |
+| Preauth testing | Optional — set `PREAUTH_MODE=trusted-header` and pass headers manually | Optional | Enforced if configured |
 
-## Local Code And External Trust
+Security implications of the local/prod gap:
+- In local mode, session tokens do not persist across restarts — session fixation and token theft tests must be run within a single session
+- `SESSION_COOKIE_SECURE=false` locally means cookies are sent over HTTP — test environment does not reflect production cookie behavior; this must be accounted for when running Phase 1 tests
+- In-memory store is single-process only — cannot test multi-replica session sharing or Redis-specific attack paths (TEST-017) locally without running Redis
+- Production-like local setup (`SESSION_STORE=redis`, `REDIS_URL=redis://127.0.0.1:6379`) is the recommended baseline for security testing to match real session behavior: `docker run --name snapreview-redis -p 6379:6379 redis:7`
 
-Security-sensitive behavior owned by local application code includes:
+**Known gaps:**
+- Session fixation protection present (`regenerate()`) but not yet dynamically confirmed (see TEST-010)
+- Local dev with in-memory store is not suitable if dev machine is shared — all active sessions are accessible to anyone with process access
+- Redis auth and network exposure not yet validated for Phase 2 deployment (see BACK-002, TEST-017)
+- `SESSION_COOKIE_SECURE` defaults to off locally — Phase 1 security tests are not fully representative of production cookie security posture
 
-- OAuth login flow orchestration
-- session configuration
-- CSRF validation
-- Content Security Policy and URL sanitization
-- trusted-origin enforcement
-- rate limiting
-- GitHub permission checks before write actions
-- audit logging, metrics, and tracing
+---
 
-Security-sensitive behavior delegated to prebuilt or external systems includes:
+### Layer 5 — Authorization & Access Control
 
-- Redis for production session persistence
-- GitHub for identity, OAuth token issuance, and repository authorization
-- `oauth2-proxy`, Keycloak, and ingress policy when upstream workforce pre-auth is enabled
-- Express session middleware for cookie and session mechanics
-- `helmet` and `express-rate-limit` for parts of HTTP hardening
-- ingress, VPN, DNS, and TLS termination layers for network exposure and transport protection
+**Purpose:** Ensure authenticated users can only access what they're permitted to, at the org, repo, and action level.
 
-Those external systems expand the trust boundary. The app can be correct and still be unsafe if Redis, GitHub OAuth configuration, ingress policy, or secret delivery are weak.
+**Controls:**
+- GitHub token is per-user and scoped to that user's GitHub permissions — the app cannot do anything the user's token doesn't allow
+- GitHub API enforces repository-level permissions on every write operation
+- `ALLOWED_GITHUB_ORGS` restricts which orgs are in scope (defaults to `GITHUB_ORG`)
+- `ALLOWED_GITHUB_REPOSITORIES` optionally narrows to specific `org/repo` pairs
+- `requireAllowedRepository` middleware enforces org/repo allowlist on every write endpoint and PR detail endpoint — denials are audit-logged
+- `filterDashboardData` scrubs API responses server-side to only include allowed orgs/repos
+- All case-insensitive comparison throughout access-control module — prevents `Alice` vs `alice` bypass
+- PR state validated before write actions (open/merged check)
+- Viewer write permissions checked via GitHub API before merge/close
+- Review action validated against allowlist: `Set(["APPROVE", "REQUEST_CHANGES", "COMMENT"])`
 
-## Strengths
+**Known gaps:**
+- `ALLOWED_GITHUB_REPOSITORIES=""` (the default) silently means "allow all repos in allowed orgs" — operators may assume empty = none allowed (see TEST-022, BACK-023)
+- No app-level pre-check that a user has access to a target repo before forwarding write requests to GitHub — GitHub is the sole authorization enforcement layer (see TEST-012, BACK-000)
+- Token scope check (`hasAnyScope`) silently bypasses when GitHub returns no `X-OAuth-Scopes` header — fail-open behavior (see TEST-006, BACK-006)
+- No internal second authorization layer — the app fully delegates to GitHub's permission model
+- `commitId` and `path` fields in inline comment endpoint have no local format validation (GitHub validates server-side, but defense-in-depth would add local checks)
 
-- The app is per-user OAuth only, which is better for attribution and least privilege than a shared server token.
-- Mutating routes are protected by authentication, origin checks, CSRF checks, rate limits, and GitHub-side authorization checks.
-- Production session handling is aligned with a multi-user internal deployment model.
-- Audit logs and traces make it easier to understand who did what and when.
-- The app is a better fit for a VPN-only endpoint behind Istio than for public internet exposure.
+---
 
-## Limits
+### Layer 6 — CSRF & Request Integrity
 
-- Live validation of GitHub OAuth scopes and merge/close behavior in a real target org is still incomplete.
-- End-to-end observability verification with Alloy, Loki, Mimir, and Tempo is still an operational follow-up item.
-- The app relies directly on GitHub's permission model; it does not implement a second internal authorization layer.
-- This is still an internal tool with a relatively small custom codebase, not a fully hardened internet-facing platform.
+**Purpose:** Ensure that mutating requests come from the legitimate app frontend, not from a forged cross-origin request.
 
-## Deployment Assumptions
+**Controls:**
+- HMAC-SHA256 signed CSRF tokens with timing-safe comparison (`crypto.timingSafeEqual`)
+- Double-submit pattern: CSRF cookie + `X-CSRF-Token` header both validated on every mutating route
+- `requireTrustedOrigin` middleware checks `Origin`/`Referer` against a configured allowlist on all mutating routes
+- `SameSite=Lax` on session cookie provides baseline CSRF protection at the browser level
+- All write endpoints use full middleware stack: `requireAuth` → `writeRateLimiter` → `requireTrustedOrigin` → `requireCsrf`
 
-The security posture described here assumes:
+**Known gaps:**
+- Origin check fails **open** (allows all origins) if both `APP_BASE_URL` and `ALLOWED_ORIGINS` are unset — misconfiguration silently disables this layer (see TEST-003, BACK-003)
+- If both `Origin` and `Referer` headers are absent, `requireTrustedOrigin` passes through — CSRF token check is the remaining defense in that case
+- CSRF secret falls back to a hardcoded known value if `SESSION_SECRET` is unset — startup check normally prevents this but the fallback should be made impossible (see TEST-016, BACK-007... err BACK-013)
 
-- the app is behind HTTPS
-- `TRUST_PROXY` matches the real ingress chain
-- trusted pre-auth headers are stripped and rewritten by the ingress/auth proxy before requests reach the app
-- production uses `SESSION_STORE=redis`
-- secrets are injected securely and rotated outside the app
-- access is restricted to trusted internal users, ideally via a VPN-only endpoint
+---
 
-If those assumptions are wrong, the effective security posture is weaker than described here.
+### Layer 7 — Output Encoding & XSS Prevention
 
-## Security Reporting
+**Purpose:** Ensure user-controlled content from GitHub (PR bodies, comments, titles) cannot execute as code in the browser.
 
-There is no formal private disclosure workflow documented for this repo yet. For now, security issues should be reported through the team's normal internal channel rather than opened as a public issue.
+**Controls:**
+- All server-side HTML rendering uses `esc()` consistently
+- Strict CSP: `script-src 'self'`, no `unsafe-inline`, no `unsafe-eval`, `frame-ancestors 'none'`, `object-src 'none'`
+- `safeExternalUrl()` validates all link/image URLs to `http:`/`https:` only
+- `serializeJsonForHtml()` escapes `</script>` in embedded JSON data blocks
+- Client-side `escapeHtml()` used before all `innerHTML` assignments
+
+**Known gaps:**
+- Markdown link label escaping relies on non-obvious call ordering rather than explicit `escapeHtml(label)` — latent regression risk (see TEST-009, BACK-014)
+- `tone`/`kind` values interpolated into CSS class strings without escaping — safe now (values are local constants) but fragile if server-supplied data ever populates these fields
+
+---
+
+### Layer 8 — Input Validation
+
+**Purpose:** Reject malformed or malicious inputs before they reach business logic or external APIs.
+
+**Controls:**
+- PR numbers coerced to `Number()` and validated with `Number.isFinite()`
+- Review action validated against allowlist Set
+- Review side validated against `Set(["LEFT", "RIGHT"])`
+- Request body size limited to 256kb (configurable via `REQUEST_BODY_LIMIT`)
+- `PREAUTH_MODE` validated against known values at startup — throws on unrecognized values
+- All allowlist comparisons are case-normalized (lowercase) to prevent case-variation bypass
+
+**Known gaps:**
+- No explicit positive-integer check on PR numbers — `Number.isFinite()` passes floats and very large numbers (see TEST-015, BACK-016)
+- No format validation on `commitId` or `path` in inline comment endpoint — relies on GitHub API rejection
+- No malformed-input tests for allowlist entries (null, undefined, path-traversal sequences like `../org`)
+- Dynamic testing of edge cases not yet performed
+
+---
+
+### Layer 9 — Rate Limiting
+
+**Purpose:** Slow down brute force, enumeration, and abuse.
+
+**Controls:**
+- Login endpoints: 20 requests per 10 minutes (configurable via `LOGIN_RATE_LIMIT_MAX`)
+- Write endpoints: 60 requests per minute (configurable via `WRITE_RATE_LIMIT_MAX`)
+
+**Known gaps:**
+- `TRUST_PROXY: "true"` in Helm values trusts all proxy hops — a more precise hop count would prevent `X-Forwarded-For` spoofing from bypassing rate limits (see TEST-014, BACK-005)
+- No rate limiting on read endpoints — cache exhaustion possible with many distinct repo/PR requests (see TEST-008)
+
+---
+
+### Layer 10 — Secrets & Credential Management
+
+**Purpose:** Ensure secrets (GitHub OAuth credentials, session secret, tokens) are never exposed or leaked.
+
+**Controls:**
+- Access tokens redacted from structured logs via pino `redact` config
+- `req.headers.cookie`, `req.headers.authorization`, `body.client_secret`, `session.githubAuth.accessToken` all redacted
+- Token not sent to client JS — only viewer login/avatar sent to browser
+- In Kubernetes, secrets injected via Secret-backed env vars (ESO-managed)
+- `X-Powered-By` header disabled
+
+**Known gaps:**
+- Secret injection path not yet validated for Phase 2 deployment (see TEST-019, BACK-012)
+- Stack traces exposed in 500 error responses to authenticated users — reveals internal file paths and library versions (see TEST-002, BACK-009)
+- Redis URL (including password) visible in process environment — standard practice but worth noting
+
+---
+
+### Layer 11 — Observability & Auditability
+
+**Purpose:** Detect attacks in progress and reconstruct what happened after the fact.
+
+**Controls:**
+- Structured JSON logs via pino (Loki-compatible)
+- Audit events logged for: OAuth start/success/failure, logout, review submission, inline comments, merges, closes, access denied (including `requireAllowedRepository` denials and preauth denials)
+- Prometheus metrics on `/metrics`
+- OpenTelemetry traces exported over OTLP
+- Preauth identity attached to `req.preauth` for downstream correlation
+
+**Known gaps:**
+- Dockerfile `CMD` skips `bootstrap.js` — OTel tracing not initialized in production container (see TEST-005, BACK-010)
+- No alerting defined on audit events — logs exist but no detection layer on top of them
+- `/metrics` is unauthenticated — monitoring data readable without auth (see TEST-001, BACK-001)
+
+---
+
+## Security Backlog
+
+Prioritized list of known security action items. Add new items when issues are found. Update status when work starts or completes. Reference BATTLEGROUNDS.md test IDs where applicable.
+
+**Status values:** `todo` | `in progress` | `done` | `won't fix`
+
+---
+
+### Critical
+
+| ID | Item | Status | Ref |
+|---|---|---|---|
+| BACK-000 | Dynamically test cross-user authorization (can User A act on User B's PRs?) | `todo` | TEST-012 |
+
+---
+
+### High
+
+| ID | Item | Status | Ref |
+|---|---|---|---|
+| BACK-001 | Add auth or network policy to `/metrics` endpoint | `todo` | TEST-001 |
+| BACK-002 | Validate Redis is auth-protected and not reachable outside cluster in Phase 2 | `todo` | TEST-017 |
+| BACK-003 | Fix origin check to fail closed when `APP_BASE_URL` + `ALLOWED_ORIGINS` both unset | `todo` | TEST-003 |
+| BACK-022 | Validate preauth header cannot be forged when app is directly reachable (bypass proxy) | `todo` | TEST-025 |
+| BACK-023 | Document or warn that empty `ALLOWED_GITHUB_REPOSITORIES` permits all repos in allowed orgs | `todo` | TEST-022 |
+| BACK-026 | Document or warn that empty `PREAUTH_ALLOWED_GROUPS` permits all authenticated preauth identities | `todo` | TEST-026 |
+
+---
+
+### Medium
+
+| ID | Item | Status | Ref |
+|---|---|---|---|
+| BACK-004 | Strip sensitive config fields (preauth header names, session config) from `/healthz` and `/readyz` | `todo` | TEST-007 |
+| BACK-005 | Validate rate limiter trust proxy config — confirm IP spoofing via `X-Forwarded-For` is not possible | `todo` | TEST-014 |
+| BACK-006 | Fix `hasAnyScope` to fail closed when `X-OAuth-Scopes` header is absent | `todo` | TEST-006 |
+| BACK-007 | Add `USER node` to Dockerfile | `todo` | TEST-004 |
+| BACK-008 | Fix Dockerfile `CMD` to use `bootstrap.js` | `todo` | TEST-005 |
+| BACK-009 | Replace `error.stack` in 500 responses with a generic message | `todo` | TEST-002 |
+| BACK-010 | Confirm OTel tracing initializes correctly after fixing Dockerfile CMD | `todo` | TEST-005 |
+| BACK-011 | Confirm HTTPS enforced at ingress in Phase 2 deployment | `todo` | TEST-018 |
+| BACK-012 | Validate GitHub OAuth client secret injection path in Phase 2 | `todo` | TEST-019 |
+| BACK-021 | Add pod `securityContext` to Helm chart (`runAsNonRoot`, `readOnlyRootFilesystem`, drop capabilities) | `todo` | TEST-004 |
+
+---
+
+### Low
+
+| ID | Item | Status | Ref |
+|---|---|---|---|
+| BACK-013 | Fix CSRF secret fallback to throw instead of using hardcoded string | `todo` | TEST-016 |
+| BACK-014 | Add explicit `escapeHtml(label)` to markdown `renderInline` link labels | `todo` | TEST-009 |
+| BACK-015 | Add max-size eviction to `TtlCache` | `todo` | TEST-008 |
+| BACK-016 | Add explicit positive-integer check to PR number validation | `todo` | TEST-015 |
+| BACK-017 | Consider switching base image to distroless Node for reduced attack surface | `todo` | — |
+| BACK-018 | Test `ALLOWED_GITHUB_USERS` allowlist for bypass edge cases | `todo` | TEST-020 |
+| BACK-019 | Confirm OAuth state parameter is invalidated after first use (no replay) | `todo` | TEST-011 |
+| BACK-020 | Define alerting on audit log events (failed logins, unexpected write actions) | `todo` | — |
+| BACK-024 | Add format validation for `commitId` and `path` in inline comment endpoint | `todo` | — |
+| BACK-025 | Add tests for malformed allowlist inputs (null, path-traversal sequences) in access-control | `todo` | TEST-023 |
