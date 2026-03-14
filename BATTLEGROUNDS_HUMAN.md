@@ -28,11 +28,11 @@ SnapReview lets people log in with their GitHub account and manage pull requests
 
 ## Overall Status
 
-**Testing phase:** Phase 1 — Local Node.js (in progress)
-**Tests completed:** 10 of 26
-**Vulnerabilities confirmed:** 4 (TEST-001, TEST-007, TEST-004*, TEST-005*)
-**Confirmed Safe:** 6 (TEST-003 mostly, TEST-011, TEST-012, TEST-013, TEST-014 local, TEST-016)
-**Still planned:** 16
+**Testing phase:** Phase 1 — Local Node.js (complete)
+**Tests completed:** 13 of 26
+**Vulnerabilities confirmed:** 6 (TEST-001, TEST-002, TEST-007, TEST-015 partial, TEST-004*, TEST-005*)
+**Confirmed Safe:** 7 (TEST-003 mostly, TEST-010, TEST-011, TEST-012, TEST-013, TEST-014 local, TEST-016)
+**Phase 2/3 only:** 13 remaining
 **Last updated:** 2026-03-14
 
 *TEST-004 and TEST-005 confirmed via static analysis (Dockerfile), not runtime exploit
@@ -106,9 +106,9 @@ The new pre-auth feature relies on headers set by a trusted proxy (like oauth2-p
 Confirmed. A single unauthenticated request returns the full metrics page — process memory, CPU usage, restart times, event loop stats. An attacker can use this to profile the server. Fix: add authentication or restrict to internal network only.
 *Status: Confirmed Vulnerable — 2026-03-14*
 
-**TEST-002 — Error messages are too detailed**
-When something goes wrong loading the dashboard, the app shows the full technical error including internal file paths. Only logged-in users see this but it gives away more than necessary.
-*Status: Not yet tested*
+**TEST-002 — Error messages are too detailed** ✗ VULNERABLE
+Confirmed. Sending a request with a malformed JSON body returns a full Node.js stack trace in the response — including your absolute home directory path (`/Users/matthewschwartz/projects/github/snapreview/`), exact node_modules paths, and line numbers that fingerprint the exact library versions in use. Only reachable with a valid logged-in session, but still leaks meaningful internals. Fix: replace with a generic "bad request" message.
+*Status: Confirmed Vulnerable — 2026-03-14*
 
 **TEST-003 — CSRF protection has an off switch** ✓ SAFE (mostly)
 Tested. Evil origins get blocked with "Origin not allowed." Forged or missing CSRF tokens get "CSRF validation failed." Both layers work independently. One nuance: if neither `Origin` nor `Referer` header is present in a request, the origin check passes and only the CSRF token check applies — a request with no origin headers slipped through to payload validation. This is expected behavior but worth knowing. The CSRF token itself is strong (HMAC-signed) so this isn't exploitable without also stealing the token.
@@ -118,9 +118,9 @@ Tested. Evil origins get blocked with "Origin not allowed." Forged or missing CS
 Confirmed. The `/healthz` page returns a lot without any login: `secureCookies: false` (confirms HTTP-only, cookies sniffable on the wire), `sessionStoreType: memory` (confirms no Redis, sessions wipe on restart), `allowedUsersCount: 1` (tells an attacker there's exactly one target account), `allowedRepositoriesConfigured: false` (confirms all org repos are accessible — see TEST-022), and all three preauth header names. If preauth were ever enabled, an attacker already knows which headers to forge.
 *Status: Confirmed Vulnerable — 2026-03-14*
 
-**TEST-010 — Session fixation**
-Could an attacker plant a session ID before login so they know it after you log in? The code regenerates the session on login which should prevent this, but we haven't confirmed it dynamically.
-*Status: Not yet tested*
+**TEST-010 — Session fixation** ✓ SAFE
+Confirmed. The unauthenticated session ID and your post-login session ID are completely different strings, proving the session is regenerated on login. An attacker who plants a session ID in your browser gains nothing — it gets thrown away when you log in.
+*Status: Confirmed Safe — 2026-03-14*
 
 **TEST-014 — Bypassing rate limits by faking your IP address** ✓ SAFE (locally)
 Tested: after hitting the login rate limit, requests with spoofed `X-Forwarded-For` headers using fresh IPs still got rate limited. The rate limiter correctly keys on the real connection IP, not the spoofed header. However, this needs retesting in Phase 2 — with `TRUST_PROXY=true` in the Helm chart, the ingress could make the app trust those headers, opening up the bypass.
@@ -170,9 +170,9 @@ The app caches data in memory with no size limit. A logged-in user hitting many 
 The code that renders PR body text is safe right now, but only because of a non-obvious ordering. A future refactor could accidentally break it.
 *Status: Not yet tested — currently safe*
 
-**TEST-015 — What happens with weird pull request numbers?**
-The app validates PR numbers but we want to confirm it handles garbage input (negative numbers, strings, huge numbers) without crashing.
-*Status: Not yet tested*
+**TEST-015 — What happens with weird pull request numbers?** ✗ PARTIAL VULNERABILITY
+Most garbage input (letters, null, path traversal, zero) is correctly rejected with a 400. But negative numbers (`-1`), floats (`1.5`), and very large integers (`99999999999999`) all pass the app's validation and get sent to the GitHub API, which returns a 404 that comes back as a 500 error. No actual injection is possible since GitHub validates server-side, but it's unnecessary API traffic and a 500 that leaks GitHub's error URL. The fix is a two-line validation change.
+*Status: Confirmed Vulnerable (partial) — 2026-03-14*
 
 **TEST-016 — CSRF tokens fall back to a known default secret** ✓ SAFE
 The app is running, which proves the required `SESSION_SECRET` is set, which means the hardcoded fallback is unreachable. No action needed at runtime. The code-level fix (make it throw instead of fall back) is still worth doing as future-proofing.

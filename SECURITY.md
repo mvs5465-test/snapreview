@@ -321,7 +321,7 @@ Prioritized list of known security action items. Add new items when issues are f
 | BACK-006 | Fix `hasAnyScope` to fail closed when `X-OAuth-Scopes` header is absent | `todo` | TEST-006 |
 | BACK-007 | Add `USER node` to Dockerfile | `todo` | TEST-004 |
 | BACK-008 | Fix Dockerfile `CMD` to use `bootstrap.js` | `todo` | TEST-005 |
-| BACK-009 | Replace `error.stack` in 500 responses with a generic message | `todo` | TEST-002 |
+| BACK-009 | Replace `error.stack` in 500 responses with a generic message | `todo` ⚠️ confirmed exploitable — stack traces exposed on malformed JSON body | TEST-002 |
 | BACK-010 | Confirm OTel tracing initializes correctly after fixing Dockerfile CMD | `todo` | TEST-005 |
 | BACK-011 | Confirm HTTPS enforced at ingress in Phase 2 deployment | `todo` | TEST-018 |
 | BACK-012 | Validate GitHub OAuth client secret injection path in Phase 2 | `todo` | TEST-019 |
@@ -336,7 +336,7 @@ Prioritized list of known security action items. Add new items when issues are f
 | BACK-013 | Fix CSRF secret fallback to throw instead of using hardcoded string | `todo` (fallback confirmed unreachable at runtime) | TEST-016 |
 | BACK-014 | Add explicit `escapeHtml(label)` to markdown `renderInline` link labels | `todo` | TEST-009 |
 | BACK-015 | Add max-size eviction to `TtlCache` | `todo` | TEST-008 |
-| BACK-016 | Add explicit positive-integer check to PR number validation | `todo` | TEST-015 |
+| BACK-016 | Add explicit positive-integer check to PR number validation | `todo` ⚠️ confirmed — negatives/floats/large ints reach GitHub API | TEST-015 |
 | BACK-017 | Consider switching base image to distroless Node for reduced attack surface | `todo` | — |
 | BACK-018 | Test `ALLOWED_GITHUB_USERS` allowlist for bypass edge cases | `todo` | TEST-020 |
 | BACK-019 | Confirm OAuth state parameter is invalidated after first use (no replay) | `done` ✓ confirmed safe | TEST-011 |

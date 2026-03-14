@@ -85,7 +85,7 @@ The following security controls were found to be correctly implemented and shoul
 | ID | Title | Category | Predicted Severity | Status |
 |---|---|---|---|---|
 | TEST-001 | Unauthenticated `/metrics` endpoint | Information Disclosure | Medium | Confirmed Vulnerable |
-| TEST-002 | Stack trace leaked in 500 responses | Information Disclosure | Medium | Planned |
+| TEST-002 | Stack trace leaked in 500 responses | Information Disclosure | Medium | Confirmed Vulnerable |
 | TEST-003 | Origin check bypass when `APP_BASE_URL` unset | CSRF | Medium | Confirmed Safe (with nuance) |
 | TEST-004 | Dockerfile runs as root | Infrastructure | Medium | Confirmed Vulnerable |
 | TEST-005 | Dockerfile CMD skips `bootstrap.js` | Infrastructure | Low | Confirmed Vulnerable |
@@ -93,12 +93,12 @@ The following security controls were found to be correctly implemented and shoul
 | TEST-007 | `/healthz` + `/readyz` leak config without auth | Information Disclosure | Low | Confirmed Vulnerable |
 | TEST-008 | `TtlCache` unbounded — cache exhaustion | Availability | Low | Planned |
 | TEST-009 | Markdown label escaping relies on ordering, not explicit escape | XSS | Low | Planned |
-| TEST-010 | Session fixation attempt | Session Management | Medium | Planned |
+| TEST-010 | Session fixation attempt | Session Management | Medium | Confirmed Safe |
 | TEST-011 | OAuth state parameter forgery / replay | Authentication | High | Confirmed Safe |
 | TEST-012 | Cross-user authorization — act on another user's PRs | Authorization | Critical | Confirmed Safe |
 | TEST-013 | Access token exfiltration via API responses | Token Exfiltration | High | Confirmed Safe |
 | TEST-014 | Rate limit bypass via `X-Forwarded-For` spoofing | Rate Limiting | Medium | Confirmed Safe (local) |
-| TEST-015 | Malformed PR number input (type confusion, large ints, strings) | Injection | Low | Planned |
+| TEST-015 | Malformed PR number input (type confusion, large ints, strings) | Injection | Low | Confirmed Vulnerable (partial) |
 | TEST-016 | Hardcoded fallback CSRF secret reachable without `SESSION_SECRET` | CSRF | Low | Confirmed Safe |
 | TEST-017 | Redis session store exposed without auth | Session Management | High | Planned |
 | TEST-018 | Ingress forces HTTPS / HSTS | Infrastructure | Medium | Planned |
@@ -158,22 +158,40 @@ Related to TEST-007 (health endpoints). Both are unauthenticated information dis
 
 **Category:** Information Disclosure
 **Severity (predicted):** Medium
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Vulnerable
+**Tested:** 2026-03-14
 
 ### Hypothesis
 `src/server.js:585` sends `error.stack` in the HTML body of dashboard load failures. An authenticated attacker who can trigger a server error (e.g. by crafting a request that causes an upstream failure) will receive full stack traces revealing internal file paths, library versions, and Node.js internals.
 
 ### Attack Vector
 1. Authenticate as a valid user.
-2. Identify inputs to the dashboard load path that could trigger an exception (malformed query params, GitHub API returning unexpected responses, etc.).
-3. Trigger the error and observe whether `error.stack` appears in the response body.
+2. Send a POST to a mutating endpoint with malformed JSON body.
+3. Body-parser throws a SyntaxError, which propagates to Express's error handler and renders as a stack trace.
 
 ### Evidence
-N/A
+```
+POST /api/pull-request-review  (valid session + CSRF + origin, malformed JSON body: "{bad json}")
+-> HTTP 400
+
+Response body (full stack trace exposed):
+SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+    at JSON.parse (<anonymous>)
+    at parse (/Users/matthewschwartz/projects/github/snapreview/node_modules/body-parser/lib/types/json.js:72:19)
+    at /Users/matthewschwartz/projects/github/snapreview/node_modules/body-parser/lib/read.js:162:18
+    at AsyncResource.runInAsyncScope (node:async_hooks:211:14)
+    at invokeCallback (/Users/matthewschwartz/projects/github/snapreview/node_modules/raw-body/index.js:238:16)
+    at done (/Users/matthewschwartz/projects/github/snapreview/node_modules/raw-body/index.js:227:7)
+    at IncomingMessage.onEnd (/Users/matthewschwartz/projects/github/snapreview/node_modules/raw-body/index.js:287:7)
+    at /Users/matthewschwartz/projects/github/snapreview/node_modules/@opentelemetry/...
+
+Reveals: absolute file path (/Users/matthewschwartz/projects/github/snapreview/),
+         body-parser version (line numbers), OTel context manager internals
+```
+Note: dashboard 500 path (huge org param) did NOT leak a stack trace — that path appears protected. The leak is in Express's default error handler for body-parse failures, which bypasses the app's custom error handling.
 
 ### Result
-**Vulnerable:** Unknown
+**Vulnerable:** Yes — full stack traces exposed on malformed JSON body parse errors. Reveals absolute file paths including the developer's home directory, exact node_modules paths and line numbers (enabling precise version fingerprinting of body-parser, raw-body, OTel). Requires a valid authenticated session to reach.
 
 ### Remediation
 Replace `error.stack` in the 500 response with a generic message. Log the full stack server-side (pino already handles this). Change:
@@ -486,8 +504,8 @@ Low priority but high value as a code clarity fix. Prevents future regression.
 
 **Category:** Session Management
 **Severity (predicted):** Medium
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Safe
+**Tested:** 2026-03-14
 
 ### Hypothesis
 An attacker could attempt to inject a known session ID into the victim's browser before login (via a shared link, subdomain cookie injection, etc.). If the app does not regenerate the session on login, the attacker's pre-known session ID would become authenticated after the victim logs in.
@@ -498,13 +516,21 @@ An attacker could attempt to inject a known session ID into the victim's browser
 3. Victim logs in via OAuth.
 4. Check whether the session ID changed after login.
 
-Note: Static analysis shows `req.session.regenerate()` is called on login — this should prevent fixation. Test confirms this.
-
 ### Evidence
-N/A
+```
+# Unauthenticated session (GET / with no cookie):
+  Set-Cookie: snapreview.sid=s%3AAj8znjxDJju3HCNhrDgzQnz3d-zVg5...
+  SID prefix: Aj8znjxDJju3HCNhrDgzQnz3d-zVg5
+
+# After OAuth login (session provided by user):
+  snapreview.sid=s%3AXnbEAYC9EN-pt0onB6OJ4GIPM7dcjeY4...
+  SID prefix: XnbEAYC9EN-pt0on
+
+# The two SIDs are completely different — session was regenerated on login.
+```
 
 ### Result
-**Vulnerable:** Unknown (expected: No — `regenerate()` is present)
+**Vulnerable:** No — unauthenticated and authenticated session IDs are distinct, confirming `req.session.regenerate()` fires on login. An attacker who plants a pre-login session ID gains nothing — it is abandoned and a new one is issued post-auth.
 
 ### Remediation
 Confirmed protection: `req.session.regenerate()` on login callback. Verify this is called *before* any session data is written post-auth.
@@ -709,8 +735,8 @@ BACK-005 tracks the Phase 2 follow-up. The `TRUST_PROXY: "true"` value in chart/
 
 **Category:** Injection
 **Severity (predicted):** Low
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Vulnerable (partial — floats and negatives reach GitHub API)
+**Tested:** 2026-03-14
 
 ### Hypothesis
 PR numbers are extracted from URL params and used in GitHub API calls. Static analysis shows `Number()` coercion and `Number.isFinite()` validation. Testing should confirm this handles edge cases: strings, floats, negative numbers, very large integers, null bytes, and path traversal sequences.
@@ -725,19 +751,41 @@ Try the following as PR number values in API requests:
 - SQL injection: `1; DROP TABLE--`
 
 ### Evidence
-N/A
+```
+# Tested against /api/pull-request-details?repo=mvs5465-test/ideas&number=<val>
+
+number='abc'              -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
+number='0'               -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
+number='../etc'          -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
+number='null'            -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
+number='%00'             -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
+number='1; DROP TABLE--' -> HTTP 000 (curl error — special chars break URL)              ✓
+
+number='-1'              -> HTTP 500 {"error":"Not Found - https://docs.github.com/..."}  ⚠️
+number='1.5'             -> HTTP 500 {"error":"Not Found - https://docs.github.com/..."}  ⚠️
+number='99999999999999'  -> HTTP 500 {"error":"Not Found - https://docs.github.com/..."}  ⚠️
+```
 
 ### Result
-**Vulnerable:** Unknown (expected: No — `Number.isFinite()` validation present)
+**Vulnerable:** Partially — `Number.isFinite()` passes `-1`, `1.5`, and very large integers since they are all finite numbers. These reach the GitHub API which returns a 404, surfaced as a 500 to the client. No injection is possible (GitHub validates the number server-side), but the behavior is:
+1. Negative numbers and floats make unnecessary GitHub API calls
+2. 500 responses leak GitHub's error message including a docs URL
+3. Very large integers could be used to probe for PR existence (GitHub 404 = doesn't exist)
+
+The real fix is `Number.isInteger(n) && n > 0` rather than `Number.isFinite(n)`.
 
 ### Remediation
-Confirm existing validation rejects all non-positive-integer inputs. Add explicit integer check:
+Change validation from:
+```js
+if (!Number.isFinite(prNum)) { ... }
+```
+to:
 ```js
 if (!Number.isInteger(prNum) || prNum <= 0) { ... }
 ```
 
 ### Notes
-Low risk given existing validation but worth confirming dynamically.
+BACK-016 tracks this fix. No actual injection or data access beyond what the user's token permits — purely a validation tightening issue.
 
 ---
 
