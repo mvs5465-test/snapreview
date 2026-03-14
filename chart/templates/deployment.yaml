@@ -60,6 +60,10 @@ spec:
           value: {{ .Values.env.PREAUTH_IDENTITY_HEADER | quote }}
         - name: PREAUTH_EMAIL_HEADER
           value: {{ .Values.env.PREAUTH_EMAIL_HEADER | quote }}
+        - name: PREAUTH_GROUPS_HEADER
+          value: {{ .Values.env.PREAUTH_GROUPS_HEADER | quote }}
+        - name: PREAUTH_ALLOWED_GROUPS
+          value: {{ .Values.env.PREAUTH_ALLOWED_GROUPS | quote }}
         - name: CACHE_TTL_MS
           value: {{ .Values.env.CACHE_TTL_MS | quote }}
         - name: LOG_LEVEL
