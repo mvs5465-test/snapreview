@@ -9,9 +9,11 @@ The current security posture is built around:
 - per-user GitHub OAuth
 - server-side sessions
 - CSRF and trusted-origin protection on mutating routes
+- a strict Content Security Policy and URL sanitization on rendered links and images
 - rate limiting and basic HTTP hardening
 - GitHub-side permission and scope checks before write actions
 - structured logs, audit events, metrics, and traces for reviewability
+- tests that verify tokens are redacted from logs and omitted from client-facing responses
 
 This is designed for an internal deployment behind controlled network boundaries, not for public multi-tenant exposure.
 
@@ -38,6 +40,7 @@ Session state:
 - Each authenticated session stores `githubAuth.accessToken`, `githubAuth.viewer`, temporary `oauthState`, and `returnTo`.
 - The user's GitHub access token is stored server-side in the session record, not exposed directly to browser JavaScript, and the browser only receives an `HttpOnly` session identifier cookie.
 - Session cookies are signed and protected with `SESSION_SECRET`, use `SameSite=Lax`, and can be marked `Secure` so they are sent only over HTTPS.
+- Session lifetime is constrained by an idle timeout and an absolute timeout, which limits how long a stolen session cookie remains useful.
 - The app also redacts access tokens from structured logs in [src/logger.js](/Users/matthewschwartz/projects/github/snapreview/src/logger.js), which reduces accidental token disclosure through telemetry.
 - The remaining realistic attack paths are therefore server-side rather than frontend convenience leaks: compromise of the app process, compromise of the Redis session backend, theft of a valid session cookie, weak TLS or proxy configuration, or an upstream OAuth token theft at the GitHub/account level.
 - The browser cookie stores only the session identifier, not the full session payload.
@@ -83,6 +86,7 @@ Security-sensitive behavior owned by local application code includes:
 - OAuth login flow orchestration
 - session configuration
 - CSRF validation
+- Content Security Policy and URL sanitization
 - trusted-origin enforcement
 - rate limiting
 - GitHub permission checks before write actions

@@ -44,6 +44,14 @@ function resolveSessionStore() {
   return configured;
 }
 
+function parseDurationSeconds(value, fallback, envName) {
+  const resolved = Number(value ?? fallback);
+  if (!Number.isFinite(resolved) || resolved <= 0) {
+    throw new Error(`${envName} must be a positive number.`);
+  }
+  return resolved;
+}
+
 function resolveCookieSecure(defaultValue) {
   const configured = process.env.SESSION_COOKIE_SECURE;
   if (configured == null || configured === "") {
@@ -62,9 +70,18 @@ export async function configureSession(app, { authEnabled, authEnv }) {
   }
 
   const storeType = resolveSessionStore();
-  const ttlSeconds = Number(process.env.SESSION_TTL_SECONDS || 12 * 60 * 60);
-  if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) {
-    throw new Error("SESSION_TTL_SECONDS must be a positive number.");
+  const idleTimeoutSeconds = parseDurationSeconds(
+    process.env.SESSION_IDLE_TIMEOUT_SECONDS,
+    isProduction ? 4 * 60 * 60 : 12 * 60 * 60,
+    "SESSION_IDLE_TIMEOUT_SECONDS"
+  );
+  const ttlSeconds = parseDurationSeconds(
+    process.env.SESSION_TTL_SECONDS,
+    12 * 60 * 60,
+    "SESSION_TTL_SECONDS"
+  );
+  if (ttlSeconds < idleTimeoutSeconds) {
+    throw new Error("SESSION_TTL_SECONDS must be greater than or equal to SESSION_IDLE_TIMEOUT_SECONDS.");
   }
 
   const sessionState = {
@@ -72,6 +89,7 @@ export async function configureSession(app, { authEnabled, authEnv }) {
     storeType,
     trustProxy,
     ttlSeconds,
+    idleTimeoutSeconds,
     secureCookies: resolveCookieSecure(isProduction),
     isReady() {
       return true;
@@ -95,7 +113,7 @@ export async function configureSession(app, { authEnabled, authEnv }) {
     store = new RedisStore({
       client: redisClient,
       prefix: process.env.SESSION_STORE_PREFIX || "snapreview:sess:",
-      ttl: ttlSeconds
+      ttl: idleTimeoutSeconds
     });
 
     sessionState.redisClient = redisClient;
@@ -109,16 +127,50 @@ export async function configureSession(app, { authEnabled, authEnv }) {
     resave: false,
     saveUninitialized: false,
     proxy: trustProxy !== false,
-    rolling: false,
+    rolling: true,
     unset: "destroy",
     cookie: {
       httpOnly: true,
       sameSite: "lax",
       secure: sessionState.secureCookies,
-      maxAge: ttlSeconds * 1000,
+      maxAge: idleTimeoutSeconds * 1000,
       domain: process.env.SESSION_COOKIE_DOMAIN || undefined
     }
   }));
+
+  app.use((req, res, next) => {
+    if (!req.session) {
+      next();
+      return;
+    }
+
+    const now = Date.now();
+    if (!req.session.createdAt) {
+      req.session.createdAt = now;
+    }
+
+    if ((now - Number(req.session.createdAt)) <= ttlSeconds * 1000) {
+      next();
+      return;
+    }
+
+    req.session.destroy(() => {
+      res.clearCookie(process.env.SESSION_COOKIE_NAME || "snapreview.sid", {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: sessionState.secureCookies,
+        domain: process.env.SESSION_COOKIE_DOMAIN || undefined,
+        path: "/"
+      });
+
+      if (req.path.startsWith("/api/")) {
+        res.status(401).json({ error: "Session expired." });
+        return;
+      }
+
+      res.redirect("/login");
+    });
+  });
 
   return sessionState;
 }

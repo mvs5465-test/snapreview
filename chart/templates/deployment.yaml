@@ -60,6 +60,8 @@ spec:
           value: {{ .Values.env.OTEL_RESOURCE_ATTRIBUTES | quote }}
         - name: SESSION_STORE
           value: {{ .Values.env.SESSION_STORE | quote }}
+        - name: SESSION_IDLE_TIMEOUT_SECONDS
+          value: {{ .Values.env.SESSION_IDLE_TIMEOUT_SECONDS | quote }}
         - name: SESSION_TTL_SECONDS
           value: {{ .Values.env.SESSION_TTL_SECONDS | quote }}
         - name: SESSION_COOKIE_SECURE

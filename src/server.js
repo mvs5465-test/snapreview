@@ -17,6 +17,7 @@ import {
   submitPullRequestReview
 } from "./github.js";
 import { auditLog, logger, requestLogger } from "./logger.js";
+import { applyClientSessionState } from "./client-state.js";
 import { metricsContentType, metricsMiddleware, renderMetrics } from "./metrics.js";
 import { attachCsrfToken, helmetMiddleware, loginRateLimiter, requireCsrf, requireTrustedOrigin, writeRateLimiter } from "./security.js";
 import { configureSession, regenerateSession, saveSession } from "./session.js";
@@ -90,40 +91,21 @@ function esc(value) {
     .replaceAll('"', "&quot;");
 }
 
-function themeStorageScript() {
-  const storageKey = "snapreview-theme";
-  return `(() => {
-    const button = document.querySelector("[data-theme-toggle]");
-    const icon = button?.querySelector("[data-theme-toggle-icon]");
-    const root = document.documentElement;
-    const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
+function safeExternalUrl(value, fallback = "#") {
+  if (!value) {
+    return fallback;
+  }
 
-    function applyTheme(theme) {
-      root.dataset.theme = theme;
-      if (button) {
-        const nextLabel = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
-        button.setAttribute("aria-label", nextLabel);
-        button.setAttribute("title", nextLabel);
-      }
-      if (icon) {
-        icon.textContent = theme === "dark" ? "☀" : "☾";
-      }
+  try {
+    const parsed = new URL(String(value));
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
     }
+  } catch {
+    return fallback;
+  }
 
-    applyTheme(localStorage.getItem("${storageKey}") || (prefersDark.matches ? "dark" : "light"));
-
-    button?.addEventListener("click", () => {
-      const nextTheme = root.dataset.theme === "dark" ? "light" : "dark";
-      localStorage.setItem("${storageKey}", nextTheme);
-      applyTheme(nextTheme);
-    });
-
-    prefersDark.addEventListener("change", (event) => {
-      if (!localStorage.getItem("${storageKey}")) {
-        applyTheme(event.matches ? "dark" : "light");
-      }
-    });
-  })();`;
+  return fallback;
 }
 
 function formatRelativeDays(days) {
@@ -231,7 +213,9 @@ function readinessHealth() {
       authMode: sessionState.authMode,
       sessionStoreType: sessionState.storeType,
       sessionStoreReady: sessionState.isReady(),
-      secureCookies: sessionState.secureCookies
+      secureCookies: sessionState.secureCookies,
+      sessionIdleTimeoutSeconds: sessionState.idleTimeoutSeconds,
+      sessionAbsoluteTimeoutSeconds: sessionState.ttlSeconds
     },
     timestamp: new Date().toISOString()
   };
@@ -441,7 +425,7 @@ function shell({ title, content, data }) {
             <button class="theme-toggle theme-toggle-icon" type="button" data-theme-toggle aria-label="Switch to dark mode" title="Switch to dark mode">
               <span class="theme-toggle-glyph" data-theme-toggle-icon aria-hidden="true">☾</span>
             </button>
-            ${data.viewer ? `<a class="user-pill user-link user-link-profile" href="${esc(data.viewer.profileUrl || "#")}" target="_blank" rel="noreferrer">${data.viewer.avatarUrl ? `<img class="user-avatar" src="${esc(data.viewer.avatarUrl)}" alt="" />` : ""}<span>${esc(data.viewer.login)}</span></a>` : ""}
+            ${data.viewer ? `<a class="user-pill user-link user-link-profile" href="${esc(safeExternalUrl(data.viewer.profileUrl))}" target="_blank" rel="noreferrer">${data.viewer.avatarUrl ? `<img class="user-avatar" src="${esc(safeExternalUrl(data.viewer.avatarUrl, ""))}" alt="" />` : ""}<span>${esc(data.viewer.login)}</span></a>` : ""}
             ${authEnabled ? '<a class="user-pill user-link" href="/logout">Log out</a>' : ""}
           </div>
         </div>
@@ -450,8 +434,8 @@ function shell({ title, content, data }) {
         ${content}
       </main>
       <script type="application/json" id="initial-dashboard-data">${serializeJsonForHtml(data)}</script>
+      <script src="/theme.js"></script>
       <script src="/app.js"></script>
-      <script>${themeStorageScript()}</script>
     </body>
   </html>`;
 }
@@ -594,11 +578,7 @@ async function loadData(req, res) {
       );
       const data = combineDashboards(dashboards, selectedOrg);
       data.orgOptions = availableOrgs;
-      data.csrfToken = req.csrfToken || null;
-      if (req.session?.githubAuth?.viewer) {
-        data.viewer = req.session.githubAuth.viewer;
-      }
-      return data;
+      return applyClientSessionState(data, req);
     });
   } catch (error) {
     req.log.error({ err: error }, "failed to load dashboard data");
@@ -737,10 +717,8 @@ app.get("/api/dashboard", requireAuth, attachCsrfToken, async (req, res) => {
     );
     const data = combineDashboards(dashboards, selectedOrg);
     res.json({
-      ...data,
+      ...applyClientSessionState(data, req),
       orgOptions: availableOrgs,
-      csrfToken: req.csrfToken || null,
-      viewer: req.session?.githubAuth?.viewer || null,
       provider
     });
   } catch (error) {
@@ -1091,6 +1069,8 @@ app.listen(port, () => {
     authMode: sessionState.authMode,
     sessionStoreType: sessionState.storeType,
     trustProxy: sessionState.trustProxy,
-    secureCookies: sessionState.secureCookies
+    secureCookies: sessionState.secureCookies,
+    sessionIdleTimeoutSeconds: sessionState.idleTimeoutSeconds,
+    sessionAbsoluteTimeoutSeconds: sessionState.ttlSeconds
   }, `snapreview listening on http://localhost:${port}`);
 });
