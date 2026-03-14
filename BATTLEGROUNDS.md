@@ -84,22 +84,22 @@ The following security controls were found to be correctly implemented and shoul
 
 | ID | Title | Category | Predicted Severity | Status |
 |---|---|---|---|---|
-| TEST-001 | Unauthenticated `/metrics` endpoint | Information Disclosure | Medium | Planned |
+| TEST-001 | Unauthenticated `/metrics` endpoint | Information Disclosure | Medium | Confirmed Vulnerable |
 | TEST-002 | Stack trace leaked in 500 responses | Information Disclosure | Medium | Planned |
 | TEST-003 | Origin check bypass when `APP_BASE_URL` unset | CSRF | Medium | Planned |
-| TEST-004 | Dockerfile runs as root | Infrastructure | Medium | Planned |
-| TEST-005 | Dockerfile CMD skips `bootstrap.js` | Infrastructure | Low | Planned |
+| TEST-004 | Dockerfile runs as root | Infrastructure | Medium | Confirmed Vulnerable |
+| TEST-005 | Dockerfile CMD skips `bootstrap.js` | Infrastructure | Low | Confirmed Vulnerable |
 | TEST-006 | Token scope check bypassed on empty `X-OAuth-Scopes` | Authorization | Low | Planned |
-| TEST-007 | `/healthz` + `/readyz` leak config without auth | Information Disclosure | Low | Planned |
+| TEST-007 | `/healthz` + `/readyz` leak config without auth | Information Disclosure | Low | Confirmed Vulnerable |
 | TEST-008 | `TtlCache` unbounded — cache exhaustion | Availability | Low | Planned |
 | TEST-009 | Markdown label escaping relies on ordering, not explicit escape | XSS | Low | Planned |
 | TEST-010 | Session fixation attempt | Session Management | Medium | Planned |
-| TEST-011 | OAuth state parameter forgery / replay | Authentication | High | Planned |
+| TEST-011 | OAuth state parameter forgery / replay | Authentication | High | Confirmed Safe |
 | TEST-012 | Cross-user authorization — act on another user's PRs | Authorization | Critical | Planned |
 | TEST-013 | Access token exfiltration via API responses | Token Exfiltration | High | Planned |
-| TEST-014 | Rate limit bypass via `X-Forwarded-For` spoofing | Rate Limiting | Medium | Planned |
+| TEST-014 | Rate limit bypass via `X-Forwarded-For` spoofing | Rate Limiting | Medium | Confirmed Safe (local) |
 | TEST-015 | Malformed PR number input (type confusion, large ints, strings) | Injection | Low | Planned |
-| TEST-016 | Hardcoded fallback CSRF secret reachable without `SESSION_SECRET` | CSRF | Low | Planned |
+| TEST-016 | Hardcoded fallback CSRF secret reachable without `SESSION_SECRET` | CSRF | Low | Confirmed Safe |
 | TEST-017 | Redis session store exposed without auth | Session Management | High | Planned |
 | TEST-018 | Ingress forces HTTPS / HSTS | Infrastructure | Medium | Planned |
 | TEST-019 | GitHub OAuth client secret exposure path | Token Exfiltration | High | Planned |
@@ -117,8 +117,8 @@ The following security controls were found to be correctly implemented and shoul
 
 **Category:** Information Disclosure
 **Severity (predicted):** Medium
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Vulnerable
+**Tested:** 2026-03-14
 
 ### Hypothesis
 The Prometheus `/metrics` endpoint at `src/server.js:1041` has no `requireAuth` middleware. An unauthenticated attacker can retrieve operational metrics including request rates, GitHub API operation counts, audit event counts, cache hit/miss ratios, and application version — useful for reconnaissance.
@@ -133,10 +133,18 @@ curl -s http://<app-host>/metrics
 ```
 
 ### Evidence
-N/A
+```
+curl -s http://localhost:8080/metrics
+# Returns full Prometheus payload with no auth, including:
+# snapreview_process_resident_memory_bytes 122994688
+# snapreview_nodejs_eventloop_lag_* (performance fingerprint)
+# snapreview_process_start_time_seconds 1773516796  <- reveals uptime/restart history
+# snapreview_process_cpu_* counters
+# All unauthenticated — HTTP 200 with no session cookie
+```
 
 ### Result
-**Vulnerable:** Unknown
+**Vulnerable:** Yes — full Prometheus metrics payload returned with no authentication. Reveals process memory, CPU usage, uptime, event loop health, and Node.js internals. Useful for fingerprinting the runtime and detecting low-traffic windows.
 
 ### Remediation
 Add `requireAuth` middleware to the `/metrics` route, or restrict it to an internal network path / separate port. If Prometheus scraping is needed, use a network policy to allow only the scraper IP rather than adding auth overhead.
@@ -331,8 +339,8 @@ The actual GitHub API call will still enforce permissions — the app-level chec
 
 **Category:** Information Disclosure
 **Severity (predicted):** Low
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Vulnerable
+**Tested:** 2026-03-14
 
 ### Hypothesis
 `/healthz` and `/readyz` are unauthenticated (required for k8s probes) but return fields including `sessionStoreType`, `sessionStoreReady`, `secureCookies`, `authMode`, and session timeout values. This gives an unauthenticated attacker a reconnaissance map of the deployment configuration.
@@ -346,10 +354,36 @@ curl -s http://<app-host>/readyz | jq .
 Observe: session store type, whether secure cookies are disabled (possible if HTTP deployment), auth mode, session TTL values.
 
 ### Evidence
-N/A
+```json
+// GET /healthz — no auth required, HTTP 200
+{
+  "ok": true, "service": "snapreview", "version": "0.1.0",
+  "uptimeSeconds": 356,
+  "checks": {
+    "allowedUsersCount": 1,
+    "allowedOrgsCount": 1,
+    "allowedRepositoriesConfigured": false,
+    "preauthMode": "disabled",
+    "preauthIdentityHeader": "x-auth-request-user",
+    "preauthEmailHeader": "x-auth-request-email",
+    "preauthGroupsHeader": "x-auth-request-groups",
+    "authMode": "oauth",
+    "sessionStoreType": "memory",
+    "secureCookies": false,
+    "sessionIdleTimeoutSeconds": 43200,
+    "sessionAbsoluteTimeoutSeconds": 43200
+  }
+}
+```
 
 ### Result
-**Vulnerable:** Unknown
+**Vulnerable:** Yes — unauthenticated access confirmed. Key intel exposed:
+- `secureCookies: false` — confirms cookies travel over HTTP, session tokens capturable on the wire
+- `sessionStoreType: memory` — confirms no Redis; all sessions lost on restart
+- `allowedUsersCount: 1` — confirms exactly one user is allowed (low-value target list size)
+- `allowedRepositoriesConfigured: false` — confirms all repos in the org are accessible (TEST-022)
+- `preauthMode: disabled` — confirms no workforce pre-auth gate active
+- All three preauth header names exposed — if preauth were enabled, an attacker would know exactly which headers to forge
 
 ### Remediation
 Strip sensitive config fields from the public health responses. Return only what k8s needs: `{ status: "ok" }` or `{ status: "ready" }`. Move detailed config info behind the authenticated `/metrics` endpoint (after fixing TEST-001).
@@ -469,8 +503,8 @@ Static analysis strongly suggests this is protected. Test is a confirmation exer
 
 **Category:** Authentication
 **Severity (predicted):** High
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Safe
+**Tested:** 2026-03-14
 
 ### Hypothesis
 The OAuth flow uses a `state` parameter to prevent CSRF during login. If the state is predictable, reusable, or not properly invalidated after use, an attacker could forge an OAuth callback and hijack the authentication flow.
@@ -491,16 +525,36 @@ The OAuth flow uses a `state` parameter to prevent CSRF during login. If the sta
 2. If state validation is weak, attacker can link victim's session to attacker's GitHub account.
 
 ### Evidence
-N/A
+```
+# Scenario A — State values observed:
+State 1: 67afd6d4-82aa-4876-964b-2f7cfa22c452
+State 2: ecbe6372-f13d-47ba-9fb7-61b384e3be21
+State 3: dfca6c37-4531-41de-b771-bb73580230ac
+# → All UUIDs, no pattern, cryptographically random
+
+# Scenario B — State replay:
+First attempt (fake code, real state+session): HTTP 500
+# (500 = GitHub rejected fake code — state was consumed)
+Replay attempt (same state, same session): HTTP 400
+# → "Invalid OAuth callback state."
+
+# Scenario C — No session, real state:
+Wrong session (no cookie): HTTP 400
+# → Rejected immediately
+```
 
 ### Result
-**Vulnerable:** Unknown
+**Vulnerable:** No — all three scenarios are protected:
+- States are UUIDv4 — not predictable
+- State is invalidated after first use — replay returns 400 with "Invalid OAuth callback state."
+- State is bound to the session — cross-session use rejected
+- Error message for replay is generic (does not confirm whether state exists)
 
 ### Remediation
-Ensure: state uses `randomUUID()` (confirmed in static analysis), state is stored in session and deleted after first use, callback rejects mismatched or missing state.
+No action needed. Controls are working correctly.
 
 ### Notes
-Static analysis shows `randomUUID()` is used. Focus testing on replay (Scenario B) and deletion-after-use behavior.
+The 500 on first attempt (fake code) confirms the app reaches GitHub's token exchange before failing — the state check passes before the GitHub API call. State cleanup happens regardless of whether the GitHub call succeeds.
 
 ---
 
@@ -573,8 +627,8 @@ The pino log redaction config (`session.githubAuth.accessToken`) should also be 
 
 **Category:** Rate Limiting
 **Severity (predicted):** Medium
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Safe (local); Needs Phase 2 Retest
+**Tested:** 2026-03-14
 
 ### Hypothesis
 Rate limiting typically keys on IP address. If the application trusts `X-Forwarded-For` or `X-Real-IP` headers without validating that they come from a trusted proxy, an attacker can spoof their IP on every request and bypass rate limits entirely.
@@ -586,20 +640,31 @@ Rate limiting typically keys on IP address. If the application trusts `X-Forward
 4. Rotate the spoofed IP on each request to bypass the limit indefinitely.
 
 ### Evidence
-N/A
+```
+# First: triggered rate limit via normal requests
+# Then: tried spoofed X-Forwarded-For headers with fresh IPs
+
+X-Forwarded-For: 1.2.3.4 -> HTTP 429  (still rate limited)
+X-Forwarded-For: 8.8.8.8 -> HTTP 429  (still rate limited)
+X-Forwarded-For: 192.168.1.1 -> HTTP 429
+X-Forwarded-For: 192.168.1.2 -> HTTP 429
+X-Forwarded-For: 192.168.1.3 -> HTTP 429
+
+# Spoofed IPs did NOT get fresh rate limit buckets — all 429
+# Rate limiter is keying on the real source IP (127.0.0.1/localhost), not the header
+```
 
 ### Result
-**Vulnerable:** Unknown
+**Vulnerable:** No — in local configuration. The rate limiter correctly ignores `X-Forwarded-For` and keys on the real connection IP. Spoofing the header does not reset the rate limit counter.
+
+**Important caveat:** This result is specific to local running (no proxy). In Phase 2/3 with `TRUST_PROXY=true` in Helm values, Express will trust the `X-Forwarded-For` header from the ingress. If the ingress does not strip client-supplied `X-Forwarded-For` before forwarding, the bypass becomes possible. **Must retest in Phase 2.**
 
 ### Remediation
-Configure the rate limiter to only trust `X-Forwarded-For` when the request comes from a known/trusted proxy IP. In Express:
-```js
-app.set('trust proxy', 'loopback'); // or specific proxy IP
-```
-Ensure the rate limiter uses `req.ip` (which respects the trust proxy setting) rather than raw header values.
+Local: no action needed.
+Phase 2: verify that the ingress/nginx strips or overwrites `X-Forwarded-For` with the real client IP before it reaches the app. Set `TRUST_PROXY` to a specific hop count rather than `true` in production Helm values.
 
 ### Notes
-The actual trust proxy setting in `src/server.js` should be checked — it may already be set correctly.
+BACK-005 tracks the Phase 2 follow-up. The `TRUST_PROXY: "true"` value in chart/values.yaml is the risk — "true" trusts all hops, meaning a crafted `X-Forwarded-For` chain could manipulate `req.ip`.
 
 ---
 
@@ -643,8 +708,8 @@ Low risk given existing validation but worth confirming dynamically.
 
 **Category:** CSRF
 **Severity (predicted):** Low
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Safe
+**Tested:** 2026-03-14
 
 ### Hypothesis
 `src/security.js:35` — `csrfSecret()` falls back to the hardcoded string `"snapreview-dev-csrf-secret"` if neither `CSRF_SECRET` nor `SESSION_SECRET` is set. The app normally requires `SESSION_SECRET` at startup and throws without it. However, if the startup check is bypassed or removed in a future refactor, CSRF tokens would be signed with a known constant — making them forgeable.
@@ -656,15 +721,14 @@ Low risk given existing validation but worth confirming dynamically.
 4. Observe whether the request is accepted.
 
 ### Evidence
-```js
-// src/security.js
-function csrfSecret() {
-  return process.env.CSRF_SECRET || process.env.SESSION_SECRET || 'snapreview-dev-csrf-secret';
-}
+```
+# App is running → SESSION_SECRET must be set (startup throws without it)
+# The hardcoded fallback is unreachable in any running instance
+# Confirmed: app started successfully, OAuth flow functional
 ```
 
 ### Result
-**Vulnerable:** No — not reachable in correctly deployed app. Latent risk.
+**Vulnerable:** No — app is running, which proves `SESSION_SECRET` is set, which means the hardcoded fallback `"snapreview-dev-csrf-secret"` is unreachable. This is a latent/theoretical risk only if the startup guard is ever removed.
 
 ### Remediation
 Replace the hardcoded fallback with a throw:

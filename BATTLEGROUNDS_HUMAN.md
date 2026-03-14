@@ -28,10 +28,14 @@ SnapReview lets people log in with their GitHub account and manage pull requests
 
 ## Overall Status
 
-**Testing phase:** Pre-testing (app still in active development)
-**Tests completed:** 0 of 26
-**Vulnerabilities confirmed:** 2 (static analysis, not yet exploited)
+**Testing phase:** Phase 1 — Local Node.js (in progress)
+**Tests completed:** 6 of 26
+**Vulnerabilities confirmed:** 4 (dynamically tested: TEST-001, TEST-007, TEST-004*, TEST-005*)
+**Confirmed Safe:** 3 (TEST-011, TEST-014 local, TEST-016)
+**Still planned:** 20
 **Last updated:** 2026-03-14
+
+*TEST-004 and TEST-005 confirmed via static analysis (Dockerfile), not runtime exploit
 
 ---
 
@@ -70,9 +74,9 @@ This is the most important test. The app lets you approve and merge PRs. Can a l
 
 ### High Priority
 
-**TEST-011 — OAuth login flow manipulation**
-Could an attacker tamper with the GitHub login process to hijack your account or log you in as someone else? The code uses random unpredictable values and they appear to be used correctly, but we want to test whether the login state can be replayed after it's been used once.
-*Status: Not yet tested*
+**TEST-011 — OAuth login flow manipulation** ✓ SAFE
+We tested this fully. Login states are random UUIDs with no pattern. After a state is used once (even if it fails), replaying it gets a 400 "Invalid OAuth callback state." Trying to use a state without the matching session also gets rejected immediately. All three attack scenarios blocked.
+*Status: Confirmed Safe — 2026-03-14*
 
 **TEST-013 — Could your GitHub token leak out of the app?**
 Your GitHub token is stored server-side and never sent to the browser — that's what the code says. We want to confirm this is true in practice by checking every API response and error message for any trace of the token.
@@ -98,9 +102,9 @@ The new pre-auth feature relies on headers set by a trusted proxy (like oauth2-p
 
 ### Medium Priority
 
-**TEST-001 — Anyone can read the app's internal stats**
-The `/metrics` page has no login required. Anyone who can reach the server can see request rates, GitHub operation counts, and app version.
-*Status: Not yet tested*
+**TEST-001 — Anyone can read the app's internal stats** ✗ VULNERABLE
+Confirmed. A single unauthenticated request returns the full metrics page — process memory, CPU usage, restart times, event loop stats. An attacker can use this to profile the server. Fix: add authentication or restrict to internal network only.
+*Status: Confirmed Vulnerable — 2026-03-14*
 
 **TEST-002 — Error messages are too detailed**
 When something goes wrong loading the dashboard, the app shows the full technical error including internal file paths. Only logged-in users see this but it gives away more than necessary.
@@ -110,17 +114,17 @@ When something goes wrong loading the dashboard, the app shows the full technica
 If the server is misconfigured (missing a specific environment variable), the origin-checking part of CSRF protection silently turns off. Exploitable only on misconfigured deployments.
 *Status: Not yet tested*
 
-**TEST-007 — Health check pages reveal config details**
-The `/healthz` and `/readyz` pages are publicly accessible and show session store type, secure cookie status, auth mode, and now also the exact names of the preauth headers the proxy is expected to set — which would tell an attacker exactly which headers to forge.
-*Status: Not yet tested*
+**TEST-007 — Health check pages reveal config details** ✗ VULNERABLE
+Confirmed. The `/healthz` page returns a lot without any login: `secureCookies: false` (confirms HTTP-only, cookies sniffable on the wire), `sessionStoreType: memory` (confirms no Redis, sessions wipe on restart), `allowedUsersCount: 1` (tells an attacker there's exactly one target account), `allowedRepositoriesConfigured: false` (confirms all org repos are accessible — see TEST-022), and all three preauth header names. If preauth were ever enabled, an attacker already knows which headers to forge.
+*Status: Confirmed Vulnerable — 2026-03-14*
 
 **TEST-010 — Session fixation**
 Could an attacker plant a session ID before login so they know it after you log in? The code regenerates the session on login which should prevent this, but we haven't confirmed it dynamically.
 *Status: Not yet tested*
 
-**TEST-014 — Bypassing rate limits by faking your IP address**
-The app limits login attempts per IP. If you can fake your IP in a header, you might be able to reset that counter. Whether this works depends on how the server is configured.
-*Status: Not yet tested*
+**TEST-014 — Bypassing rate limits by faking your IP address** ✓ SAFE (locally)
+Tested: after hitting the login rate limit, requests with spoofed `X-Forwarded-For` headers using fresh IPs still got rate limited. The rate limiter correctly keys on the real connection IP, not the spoofed header. However, this needs retesting in Phase 2 — with `TRUST_PROXY=true` in the Helm chart, the ingress could make the app trust those headers, opening up the bypass.
+*Status: Confirmed Safe (local only) — 2026-03-14 — must retest Phase 2*
 
 **TEST-018 — Is HTTPS enforced end-to-end?**
 The app's security features only work properly over HTTPS. We need to confirm the Kubernetes ingress forces HTTPS and that there's no way to access the app over plain HTTP. *(Phase 2 test)*
@@ -170,9 +174,9 @@ The code that renders PR body text is safe right now, but only because of a non-
 The app validates PR numbers but we want to confirm it handles garbage input (negative numbers, strings, huge numbers) without crashing.
 *Status: Not yet tested*
 
-**TEST-016 — CSRF tokens fall back to a known default secret**
-If the app is started without the required security secret, CSRF tokens would be signed with a known hardcoded value. The app normally won't start without the secret, so this is unreachable in practice — but it should be impossible rather than just unlikely.
-*Status: Not yet tested*
+**TEST-016 — CSRF tokens fall back to a known default secret** ✓ SAFE
+The app is running, which proves the required `SESSION_SECRET` is set, which means the hardcoded fallback is unreachable. No action needed at runtime. The code-level fix (make it throw instead of fall back) is still worth doing as future-proofing.
+*Status: Confirmed Safe — 2026-03-14*
 
 **TEST-023 — Malformed values in the access control allowlists**
 What happens if someone puts path-traversal sequences, regex characters, or very long strings in the `ALLOWED_GITHUB_USERS` or related environment variables? Static analysis suggests it uses exact string matching (no regex), so it should be safe, but we want to confirm.
