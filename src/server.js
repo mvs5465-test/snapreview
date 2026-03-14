@@ -2,6 +2,7 @@ import "./env.js";
 import express from "express";
 import session from "express-session";
 import { randomUUID } from "node:crypto";
+import { appVersion, serviceName } from "./app-meta.js";
 import {
   closePullRequest,
   getAuthenticatedViewer,
@@ -14,6 +15,8 @@ import {
   submitInlinePullRequestComment,
   submitPullRequestReview
 } from "./github.js";
+import { auditLog, logger, requestLogger } from "./logger.js";
+import { metricsContentType, metricsMiddleware, renderMetrics } from "./metrics.js";
 
 const app = express();
 const port = Number(process.env.PORT || 8080);
@@ -27,6 +30,9 @@ if (!org) {
   throw new Error("Missing GITHUB_ORG environment variable.");
 }
 
+app.disable("x-powered-by");
+app.use(requestLogger);
+app.use(metricsMiddleware);
 app.use(express.static("public"));
 app.use(express.json());
 const provider = getGithubProviderConfig();
@@ -161,6 +167,38 @@ function getAccessToken(req) {
   }
 
   return process.env.GITHUB_TOKEN || null;
+}
+
+function basicHealth() {
+  return {
+    ok: true,
+    service: serviceName,
+    version: appVersion,
+    uptimeSeconds: Math.round(process.uptime()),
+    timestamp: new Date().toISOString()
+  };
+}
+
+function hasServerGithubAccess() {
+  if (authEnabled) {
+    return true;
+  }
+
+  return Boolean(process.env.GITHUB_TOKEN);
+}
+
+function readinessHealth() {
+  return {
+    ok: Boolean(org && hasServerGithubAccess()),
+    service: serviceName,
+    version: appVersion,
+    checks: {
+      githubOrgConfigured: Boolean(org),
+      githubAccessConfigured: hasServerGithubAccess(),
+      authMode: authEnabled ? "oauth" : "shared-token"
+    },
+    timestamp: new Date().toISOString()
+  };
 }
 
 function requireAuth(req, res, next) {
@@ -506,6 +544,7 @@ async function loadData(req, res) {
     }
     return data;
   } catch (error) {
+    req.log.error({ err: error }, "failed to load dashboard data");
     res.status(500).send(`<!DOCTYPE html><html><body><pre>${esc(error.stack || error.message)}</pre></body></html>`);
     return null;
   }
@@ -541,6 +580,9 @@ app.get("/auth/login", (req, res) => {
     state
   });
 
+  auditLog(req, "oauth_login_start", {
+    provider: provider.mode
+  });
   res.redirect(`${oauthAuthorizeUrl()}?${params.toString()}`);
 });
 
@@ -553,6 +595,9 @@ app.get("/auth/callback", async (req, res) => {
   const code = req.query.code;
   const state = req.query.state;
   if (!code || !state || state !== req.session?.oauthState) {
+    auditLog(req, "oauth_callback", {
+      provider: provider.mode
+    }, "failure");
     res.status(400).send("Invalid OAuth callback state.");
     return;
   }
@@ -585,10 +630,20 @@ app.get("/auth/callback", async (req, res) => {
       viewer
     };
 
+    auditLog(req, "oauth_login_success", {
+      provider: provider.mode,
+      viewer: viewer.login
+    });
+
     const returnTo = req.session.returnTo || "/";
     delete req.session.returnTo;
     res.redirect(returnTo);
   } catch (error) {
+    req.log.error({ err: error }, "oauth callback failed");
+    auditLog(req, "oauth_login_failure", {
+      provider: provider.mode,
+      error: error.message
+    }, "failure");
     res.status(500).send(`OAuth callback failed: ${esc(error.message)}`);
   }
 });
@@ -599,6 +654,9 @@ app.get("/logout", (req, res) => {
     return;
   }
 
+  auditLog(req, "logout", {
+    viewer: req.session.githubAuth?.viewer?.login || null
+  });
   req.session.destroy(() => {
     res.redirect("/login");
   });
@@ -637,6 +695,7 @@ app.get("/api/dashboard", requireAuth, async (req, res) => {
       provider
     });
   } catch (error) {
+    req.log.error({ err: error }, "dashboard api failed");
     res.status(500).json({ error: error.message });
   }
 });
@@ -655,6 +714,7 @@ app.get("/api/pull-request-details", requireAuth, async (req, res) => {
     const data = await getPullRequestDetails(org, repoFullName, pullNumber, accessToken);
     res.json(data);
   } catch (error) {
+    req.log.error({ err: error, repoFullName, pullNumber }, "pull request details failed");
     res.status(500).json({ error: error.message });
   }
 });
@@ -666,6 +726,7 @@ app.post("/api/pull-request-metadata", requireAuth, async (req, res) => {
     const metadata = await getPullRequestMetadataBatch(items, accessToken);
     res.json({ items: metadata });
   } catch (error) {
+    req.log.error({ err: error }, "pull request metadata failed");
     res.status(500).json({ error: error.message });
   }
 });
@@ -710,8 +771,23 @@ app.post("/api/pull-request-review", requireAuth, async (req, res) => {
       review: result
     });
   } catch (error) {
+    req.log.error({ err: error, repo, pullNumber, action }, "pull request review failed");
+    auditLog(req, "pull_request_review", {
+      repo,
+      pullNumber,
+      action,
+      error: error.message
+    }, "failure");
     res.status(500).json({ error: error.message });
+    return;
   }
+
+  auditLog(req, "pull_request_review", {
+    repo,
+    pullNumber,
+    action,
+    inlineCommentCount: normalizedComments.length
+  });
 });
 
 app.post("/api/pull-request-inline-comment", requireAuth, async (req, res) => {
@@ -757,8 +833,22 @@ app.post("/api/pull-request-inline-comment", requireAuth, async (req, res) => {
       comment: result
     });
   } catch (error) {
+    req.log.error({ err: error, repo, pullNumber, path }, "inline pull request comment failed");
+    auditLog(req, "pull_request_inline_comment", {
+      repo,
+      pullNumber,
+      path,
+      error: error.message
+    }, "failure");
     res.status(500).json({ error: error.message });
+    return;
   }
+
+  auditLog(req, "pull_request_inline_comment", {
+    repo,
+    pullNumber,
+    path
+  });
 });
 
 app.post("/api/pull-request-merge", requireAuth, async (req, res) => {
@@ -775,8 +865,20 @@ app.post("/api/pull-request-merge", requireAuth, async (req, res) => {
     const result = await mergePullRequest(String(repo), pullNumber, accessToken);
     res.json(result);
   } catch (error) {
+    req.log.error({ err: error, repo, pullNumber }, "pull request merge failed");
+    auditLog(req, "pull_request_merge", {
+      repo,
+      pullNumber,
+      error: error.message
+    }, "failure");
     res.status(500).json({ error: error.message });
+    return;
   }
+
+  auditLog(req, "pull_request_merge", {
+    repo,
+    pullNumber
+  });
 });
 
 app.post("/api/pull-request-close", requireAuth, async (req, res) => {
@@ -793,18 +895,49 @@ app.post("/api/pull-request-close", requireAuth, async (req, res) => {
     const result = await closePullRequest(String(repo), pullNumber, accessToken);
     res.json(result);
   } catch (error) {
+    req.log.error({ err: error, repo, pullNumber }, "pull request close failed");
+    auditLog(req, "pull_request_close", {
+      repo,
+      pullNumber,
+      error: error.message
+    }, "failure");
     res.status(500).json({ error: error.message });
+    return;
   }
+
+  auditLog(req, "pull_request_close", {
+    repo,
+    pullNumber
+  });
 });
 
-app.get("/healthz", (req, res) => {
-  res.json({ ok: true });
+app.get("/metrics", async (req, res) => {
+  res.setHeader("Content-Type", metricsContentType());
+  res.send(await renderMetrics());
+});
+
+app.get("/livez", (req, res) => {
+  res.json(basicHealth());
 });
 
 app.get("/readyz", (req, res) => {
-  res.json({ ok: true });
+  const health = readinessHealth();
+  res.status(health.ok ? 200 : 503).json(health);
+});
+
+app.get("/healthz", (req, res) => {
+  const ready = readinessHealth();
+  res.status(ready.ok ? 200 : 503).json({
+    ...basicHealth(),
+    ready: ready.ok,
+    checks: ready.checks
+  });
 });
 
 app.listen(port, () => {
-  console.log(`octo-pane listening on http://localhost:${port}`);
+  logger.info({
+    port,
+    service: serviceName,
+    version: appVersion
+  }, `snapreview listening on http://localhost:${port}`);
 });

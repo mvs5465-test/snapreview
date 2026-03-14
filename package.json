@@ -5,15 +5,24 @@
   "description": "A simple GitHub org operations dashboard.",
   "type": "module",
   "scripts": {
-    "dev": "node --watch src/server.js",
-    "start": "node src/server.js"
+    "dev": "node --watch src/bootstrap.js",
+    "start": "node src/bootstrap.js"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
+    "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/auto-instrumentations-node": "^0.65.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.205.0",
+    "@opentelemetry/resources": "^2.1.0",
+    "@opentelemetry/sdk-node": "^0.205.0",
+    "@opentelemetry/semantic-conventions": "^1.38.0",
     "@octokit/rest": "^22.0.0",
     "express": "^5.1.0",
-    "express-session": "^1.18.2"
+    "express-session": "^1.18.2",
+    "pino": "^9.7.0",
+    "pino-http": "^10.5.0",
+    "prom-client": "^15.1.3"
   }
 }

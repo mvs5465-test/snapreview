@@ -48,6 +48,14 @@ spec:
           value: {{ .Values.env.APP_BASE_URL | quote }}
         - name: CACHE_TTL_MS
           value: {{ .Values.env.CACHE_TTL_MS | quote }}
+        - name: LOG_LEVEL
+          value: {{ .Values.env.LOG_LEVEL | quote }}
+        - name: OTEL_SERVICE_NAME
+          value: {{ .Values.env.OTEL_SERVICE_NAME | quote }}
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: {{ .Values.env.OTEL_EXPORTER_OTLP_ENDPOINT | quote }}
+        - name: OTEL_RESOURCE_ATTRIBUTES
+          value: {{ .Values.env.OTEL_RESOURCE_ATTRIBUTES | quote }}
         {{- if .Values.secretEnv.name }}
         - name: GITHUB_TOKEN
           valueFrom:
@@ -69,7 +77,7 @@ spec:
         {{- end }}
         livenessProbe:
           httpGet:
-            path: /healthz
+            path: /livez
             port: http
         readinessProbe:
           httpGet:

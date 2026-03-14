@@ -1,7 +1,7 @@
 replicaCount: 1
 
 image:
-  repository: ghcr.io/mvs5465-test/octo-pane
+  repository: ghcr.io/mvs5465-test/snapreview
   tag: "main"
   pullPolicy: Always
 
@@ -35,6 +35,10 @@ env:
   GITHUB_OAUTH_SCOPES: "repo read:org"
   APP_BASE_URL: ""
   CACHE_TTL_MS: "120000"
+  LOG_LEVEL: "info"
+  OTEL_SERVICE_NAME: "snapreview"
+  OTEL_EXPORTER_OTLP_ENDPOINT: ""
+  OTEL_RESOURCE_ATTRIBUTES: ""
 
 secretEnv:
   name: ""
@@ -45,7 +49,7 @@ secretEnv:
 metrics:
   enabled: false
   path: /metrics
-  job: "services/octo-pane"
+  job: "services/snapreview"
 
 nodeSelector: {}
 tolerations: []
