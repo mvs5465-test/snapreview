@@ -1,72 +1,62 @@
 # Security
 
-SnapReview is an internal GitHub pull request review workspace. The app is now OAuth-only: every user authenticates with their own GitHub account, and all GitHub reads and write actions run with that user session's access token.
+SnapReview is an internal GitHub pull request review workspace. The app is OAuth-only: each user signs in with their own GitHub account, and GitHub reads and write actions run with that user's access token.
 
-## Security Suite
+## Security Model
 
-The current app includes:
+The current security posture is built around:
 
-- GitHub OAuth per user with server-side sessions.
-- Secure-cookie and proxy-aware session handling.
-- Redis-backed production session storage.
-- Session regeneration on login.
-- CSRF protection for mutating review actions.
-- Trusted-origin checks for write requests.
-- Rate limiting on login and write endpoints.
-- `helmet` response hardening and request body limits.
-- Server-side GitHub permission and token-scope checks before review, inline comment, merge, and close actions.
-- Structured JSON logs, audit events, Prometheus metrics, health endpoints, and OpenTelemetry traces with trace/log correlation.
+- per-user GitHub OAuth
+- server-side sessions
+- CSRF and trusted-origin protection on mutating routes
+- rate limiting and basic HTTP hardening
+- GitHub-side permission and scope checks before write actions
+- structured logs, audit events, metrics, and traces for reviewability
 
-## What Data Is Stored
+This is designed for an internal deployment behind controlled network boundaries, not for public multi-tenant exposure.
 
-### Local secret files and environment
+## Startup Auth Material
 
-Local development secrets can be loaded from:
+At startup, the app is expected to load a small set of server-side secrets and auth configuration into process environment variables:
 
-- `~/.secrets/snapreview.json`
-- `~/.secrets/snapreview.env`
-- a custom file pointed to by `SNAPREVIEW_SECRETS_FILE`
+- `GITHUB_CLIENT_ID`: identifies the OAuth application to GitHub
+- `GITHUB_CLIENT_SECRET`: proves the server is the legitimate OAuth client during code exchange
+- `SESSION_SECRET`: signs and protects the server-managed session cookie
+- `APP_BASE_URL`: defines the OAuth callback origin for the running deployment
+- `REDIS_URL`: connects the app to Redis when production session storage is enabled
 
-Those files are read by local code in [src/env.js](/Users/matthewschwartz/projects/github/snapreview/src/env.js) and copied into process environment variables if the variables are not already set. Typical secret values include:
+The app boots with OAuth client credentials and session-protection secrets, then obtains per-user GitHub access tokens only after a user completes login.
 
-- `GITHUB_CLIENT_ID`
-- `GITHUB_CLIENT_SECRET`
-- `SESSION_SECRET`
-- `REDIS_URL`
-- `APP_BASE_URL`
+In local development, those values may be loaded by [src/env.js](/Users/matthewschwartz/projects/github/snapreview/src/env.js). In Kubernetes, they are expected to come from Secret-backed environment variables wired by [chart/templates/deployment.yaml](/Users/matthewschwartz/projects/github/snapreview/chart/templates/deployment.yaml).
 
-In Kubernetes, those values are expected to come from a Secret mounted through environment variables in [chart/templates/deployment.yaml](/Users/matthewschwartz/projects/github/snapreview/chart/templates/deployment.yaml).
+## Stored Data
 
-### Session data
+The app stores a small amount of security-relevant data server-side.
 
-User session state is managed by `express-session` in [src/session.js](/Users/matthewschwartz/projects/github/snapreview/src/session.js). Each authenticated session stores:
+Session state:
+- Managed by `express-session` in [src/session.js](/Users/matthewschwartz/projects/github/snapreview/src/session.js).
+- Each authenticated session stores `githubAuth.accessToken`, `githubAuth.viewer`, temporary `oauthState`, and `returnTo`.
+- The user's GitHub access token is stored server-side in the session record, not exposed directly to browser JavaScript, and the browser only receives an `HttpOnly` session identifier cookie.
+- Session cookies are signed and protected with `SESSION_SECRET`, use `SameSite=Lax`, and can be marked `Secure` so they are sent only over HTTPS.
+- The app also redacts access tokens from structured logs in [src/logger.js](/Users/matthewschwartz/projects/github/snapreview/src/logger.js), which reduces accidental token disclosure through telemetry.
+- The remaining realistic attack paths are therefore server-side rather than frontend convenience leaks: compromise of the app process, compromise of the Redis session backend, theft of a valid session cookie, weak TLS or proxy configuration, or an upstream OAuth token theft at the GitHub/account level.
+- The browser cookie stores only the session identifier, not the full session payload.
 
-- `githubAuth.accessToken`: the user's GitHub OAuth access token
-- `githubAuth.viewer`: a small viewer object returned from GitHub and used for UI identity
-- `oauthState`: the temporary OAuth anti-forgery state during login
-- `returnTo`: the path to redirect the user back to after login
+CSRF state:
+- A signed CSRF token cookie is created and validated by [src/security.js](/Users/matthewschwartz/projects/github/snapreview/src/security.js).
+- That token is separate from the session payload and must match the frontend-supplied header on mutating requests.
 
-Session cookies store only the session identifier, not the full session payload. The cookie is `HttpOnly`, `SameSite=Lax`, and uses the configured secure-cookie setting.
+Cached GitHub data:
+- A short in-memory TTL cache in [src/cache.js](/Users/matthewschwartz/projects/github/snapreview/src/cache.js) and [src/github.js](/Users/matthewschwartz/projects/github/snapreview/src/github.js) reduces API churn.
+- This cache is process-local, non-durable, and not the source of truth for session state.
 
-### CSRF state
+Operational telemetry:
+- Structured logs and audit events come from [src/logger.js](/Users/matthewschwartz/projects/github/snapreview/src/logger.js).
+- Metrics come from [src/metrics.js](/Users/matthewschwartz/projects/github/snapreview/src/metrics.js).
+- Traces come from [src/tracing.js](/Users/matthewschwartz/projects/github/snapreview/src/tracing.js), [src/server.js](/Users/matthewschwartz/projects/github/snapreview/src/server.js), and [src/github.js](/Users/matthewschwartz/projects/github/snapreview/src/github.js).
+- Access tokens are redacted from logs, but logs and traces still include operational metadata such as request IDs, actor login, repo names, and PR numbers.
 
-CSRF protection uses a signed token cookie created by local code in [src/security.js](/Users/matthewschwartz/projects/github/snapreview/src/security.js). The token is separate from the session payload and is validated against the header sent by the frontend before mutating requests are accepted.
-
-### Cached GitHub data
-
-The app keeps a short in-memory TTL cache for GitHub API responses in [src/cache.js](/Users/matthewschwartz/projects/github/snapreview/src/cache.js) and [src/github.js](/Users/matthewschwartz/projects/github/snapreview/src/github.js). This cache is process-local and non-durable. It reduces API churn but is not the source of truth for session state.
-
-### Logs, metrics, and traces
-
-Local code emits:
-
-- structured logs and audit events from [src/logger.js](/Users/matthewschwartz/projects/github/snapreview/src/logger.js)
-- Prometheus metrics from [src/metrics.js](/Users/matthewschwartz/projects/github/snapreview/src/metrics.js)
-- OpenTelemetry traces from [src/tracing.js](/Users/matthewschwartz/projects/github/snapreview/src/tracing.js), [src/server.js](/Users/matthewschwartz/projects/github/snapreview/src/server.js), and [src/github.js](/Users/matthewschwartz/projects/github/snapreview/src/github.js)
-
-Access tokens are redacted from logs, but logs and traces still carry operational metadata like request IDs, actor login, repo names, and PR numbers.
-
-## How Sessions Are Isolated
+## Sessions And Redis
 
 Sessions are isolated by unique session IDs and server-side storage:
 
@@ -75,22 +65,18 @@ Sessions are isolated by unique session IDs and server-side storage:
 - session IDs are regenerated after successful OAuth login to reduce fixation risk
 - session records are not shared between users except through the backing store itself
 
-In production, Redis is the intended session store. That means coworkers can use the app concurrently across one or more app instances without sharing memory or overwriting each other’s sessions.
-
-## What Redis Does
-
-Redis is an external prebuilt system, not code owned by this repo. SnapReview uses Redis for one main security-relevant job: durable shared session storage in production.
+In production, Redis is the intended session store. Redis is an external prebuilt system, not code owned by this repo, and SnapReview uses it for one main security-relevant job: durable shared session storage.
 
 That matters because:
 
 - the app does not need to keep authenticated session state only in one Node process
-- multiple app replicas can see the same session store
+- multiple app replicas can share the same session backend
 - restarts do not immediately drop every active user session
 - session isolation depends partly on Redis availability and security controls
 
-This also means Redis becomes part of the trusted computing base for the deployment. If Redis is misconfigured or exposed, session confidentiality and integrity are at risk.
+Redis therefore becomes part of the trusted computing base. If Redis is misconfigured or exposed, session confidentiality and integrity are at risk.
 
-## Local Code vs Prebuilt Systems
+## Local Code And External Trust
 
 Security-sensitive behavior owned by local application code includes:
 
@@ -106,25 +92,25 @@ Security-sensitive behavior delegated to prebuilt or external systems includes:
 
 - Redis for production session persistence
 - GitHub for identity, OAuth token issuance, and repository authorization
-- Express session middleware for cookie/session mechanics
+- Express session middleware for cookie and session mechanics
 - `helmet` and `express-rate-limit` for parts of HTTP hardening
-- your ingress, VPN, DNS, and TLS termination layers for network exposure and transport protection
+- ingress, VPN, DNS, and TLS termination layers for network exposure and transport protection
 
-Those external systems amplify the security trust boundary. The app can be correct and still be unsafe if Redis, GitHub OAuth configuration, ingress policy, or secret delivery are weak.
+Those external systems expand the trust boundary. The app can be correct and still be unsafe if Redis, GitHub OAuth configuration, ingress policy, or secret delivery are weak.
 
-## Current Strengths
+## Strengths
 
-- The app is per-user OAuth only, which preserves attribution and least privilege better than a shared server token.
+- The app is per-user OAuth only, which is better for attribution and least privilege than a shared server token.
 - Mutating routes are protected by authentication, origin checks, CSRF checks, rate limits, and GitHub-side authorization checks.
 - Production session handling is aligned with a multi-user internal deployment model.
 - Audit logs and traces make it easier to understand who did what and when.
 - The app is a better fit for a VPN-only endpoint behind Istio than for public internet exposure.
 
-## Current Weaknesses
+## Limits
 
 - Live validation of GitHub OAuth scopes and merge/close behavior in a real target org is still incomplete.
 - End-to-end observability verification with Alloy, Loki, Mimir, and Tempo is still an operational follow-up item.
-- The app still relies directly on GitHub’s permission model; it does not implement a second internal authorization layer.
+- The app relies directly on GitHub's permission model; it does not implement a second internal authorization layer.
 - This is still an internal tool with a relatively small custom codebase, not a fully hardened internet-facing platform.
 
 ## Deployment Assumptions
@@ -137,8 +123,8 @@ The security posture described here assumes:
 - secrets are injected securely and rotated outside the app
 - access is restricted to trusted internal users, ideally via a VPN-only endpoint
 
-If those assumptions are wrong, the actual security posture is weaker than this document describes.
+If those assumptions are wrong, the effective security posture is weaker than described here.
 
 ## Security Reporting
 
-There is no formal private disclosure workflow documented for this repo yet. For now, security issues should be reported through the team’s normal internal channel rather than opened as a public issue.
+There is no formal private disclosure workflow documented for this repo yet. For now, security issues should be reported through the team's normal internal channel rather than opened as a public issue.
