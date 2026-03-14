@@ -28,7 +28,7 @@ import {
 import { auditLog, logger, requestLogger } from "./logger.js";
 import { applyClientSessionState } from "./client-state.js";
 import { metricsContentType, metricsMiddleware, renderMetrics } from "./metrics.js";
-import { getPreauthConfig, hasPreauthIdentity, isPreauthBypassPath, readPreauthIdentity } from "./preauth.js";
+import { getPreauthConfig, hasPreauthIdentity, isPreauthBypassPath, isPreauthGroupAllowed, readPreauthIdentity } from "./preauth.js";
 import { attachCsrfToken, helmetMiddleware, loginRateLimiter, requireCsrf, requireTrustedOrigin, writeRateLimiter } from "./security.js";
 import { configureSession, regenerateSession, saveSession } from "./session.js";
 
@@ -233,6 +233,9 @@ function readinessHealth() {
       preauthMode: preauth.mode,
       preauthIdentityHeader: preauth.identityHeader,
       preauthEmailHeader: preauth.emailHeader,
+      preauthGroupsHeader: preauth.groupsHeader,
+      preauthAllowedGroupsConfigured: preauth.allowedGroups.size > 0,
+      preauthAllowedGroupsCount: preauth.allowedGroups.size,
       authMode: sessionState.authMode,
       sessionStoreType: sessionState.storeType,
       sessionStoreReady: sessionState.isReady(),
@@ -347,6 +350,15 @@ function requirePreauth(req, res, next) {
   if (!hasPreauthIdentity(req.headers, preauth)) {
     auditLog(req, "access_denied", {
       reason: "missing_preauth_identity",
+      preauthMode: preauth.mode
+    }, "failure");
+    denyPreauth(req, res);
+    return;
+  }
+
+  if (!isPreauthGroupAllowed(req.headers, preauth)) {
+    auditLog(req, "access_denied", {
+      reason: "preauth_group_not_allowed",
       preauthMode: preauth.mode
     }, "failure");
     denyPreauth(req, res);
@@ -1221,6 +1233,8 @@ app.listen(port, () => {
     authMode: sessionState.authMode,
     preauthMode: preauth.mode,
     preauthIdentityHeader: preauth.identityHeader,
+    preauthGroupsHeader: preauth.groupsHeader,
+    preauthAllowedGroupsCount: preauth.allowedGroups.size,
     sessionStoreType: sessionState.storeType,
     trustProxy: sessionState.trustProxy,
     secureCookies: sessionState.secureCookies,

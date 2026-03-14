@@ -37,6 +37,8 @@
   - optional `PREAUTH_MODE=trusted-header`
   - optional `PREAUTH_IDENTITY_HEADER`
   - optional `PREAUTH_EMAIL_HEADER`
+  - optional `PREAUTH_GROUPS_HEADER`
+  - optional `PREAUTH_ALLOWED_GROUPS`
 - Production mode is OAuth-only.
 - Production OAuth deployments are expected to use `SESSION_STORE=redis` with `REDIS_URL`.
 - Observability knobs:
@@ -61,6 +63,8 @@
   - `PREAUTH_MODE`
   - `PREAUTH_IDENTITY_HEADER`
   - `PREAUTH_EMAIL_HEADER`
+  - `PREAUTH_GROUPS_HEADER`
+  - `PREAUTH_ALLOWED_GROUPS`
   - `ALLOWED_ORIGINS`
   - `REQUEST_BODY_LIMIT`
   - `LOGIN_RATE_LIMIT_MAX`

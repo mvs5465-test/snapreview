@@ -35,6 +35,8 @@ At startup, the app is expected to load a small set of server-side secrets and a
 - `PREAUTH_MODE`: optionally requires a trusted upstream identity header before the app serves normal routes
 - `PREAUTH_IDENTITY_HEADER`: names the trusted upstream principal header when pre-auth mode is enabled
 - `PREAUTH_EMAIL_HEADER`: names the trusted upstream email header when pre-auth mode is enabled
+- `PREAUTH_GROUPS_HEADER`: names the trusted upstream groups header when group-based pre-auth is enabled
+- `PREAUTH_ALLOWED_GROUPS`: optionally requires at least one configured trusted group before the app serves normal routes
 
 The app boots with OAuth client credentials and session-protection secrets, then obtains per-user GitHub access tokens only after a user completes login.
 
@@ -46,6 +48,7 @@ The app stores a small amount of security-relevant data server-side.
 
 Access policy:
 - When `PREAUTH_MODE=trusted-header`, normal app routes require a trusted upstream identity header before GitHub login begins.
+- When `PREAUTH_ALLOWED_GROUPS` is set, the trusted upstream groups header must include at least one configured group before the request is allowed through to GitHub login.
 - The GitHub user allowlist is loaded from `ALLOWED_GITHUB_USERS`.
 - Access is deny-by-default when the allowlist is empty.
 - OAuth login is rejected for users who are not explicitly allowlisted, and existing sessions are denied if the viewer is not on the allowlist.
