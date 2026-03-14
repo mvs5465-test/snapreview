@@ -27,6 +27,7 @@ resources:
     cpu: "500m"
 
 env:
+  NODE_ENV: "production"
   GITHUB_MODE: "ghec"
   GITHUB_ORG: ""
   GITHUB_WEB_BASE_URL: ""
@@ -39,12 +40,18 @@ env:
   OTEL_SERVICE_NAME: "snapreview"
   OTEL_EXPORTER_OTLP_ENDPOINT: ""
   OTEL_RESOURCE_ATTRIBUTES: ""
+  SESSION_STORE: "redis"
+  SESSION_TTL_SECONDS: "43200"
+  SESSION_COOKIE_SECURE: "true"
+  TRUST_PROXY: "true"
+  ALLOW_SHARED_TOKEN_IN_PRODUCTION: "false"
 
 secretEnv:
   name: ""
   githubTokenKey: "token"
   githubClientSecretKey: "client_secret"
   sessionSecretKey: "session_secret"
+  redisUrlKey: "redis_url"
 
 metrics:
   enabled: false

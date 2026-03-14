@@ -32,6 +32,8 @@ spec:
         env:
         - name: PORT
           value: {{ .Values.service.port | quote }}
+        - name: NODE_ENV
+          value: {{ .Values.env.NODE_ENV | quote }}
         - name: GITHUB_MODE
           value: {{ .Values.env.GITHUB_MODE | quote }}
         - name: GITHUB_ORG
@@ -56,12 +58,29 @@ spec:
           value: {{ .Values.env.OTEL_EXPORTER_OTLP_ENDPOINT | quote }}
         - name: OTEL_RESOURCE_ATTRIBUTES
           value: {{ .Values.env.OTEL_RESOURCE_ATTRIBUTES | quote }}
+        - name: SESSION_STORE
+          value: {{ .Values.env.SESSION_STORE | quote }}
+        - name: SESSION_TTL_SECONDS
+          value: {{ .Values.env.SESSION_TTL_SECONDS | quote }}
+        - name: SESSION_COOKIE_SECURE
+          value: {{ .Values.env.SESSION_COOKIE_SECURE | quote }}
+        - name: TRUST_PROXY
+          value: {{ .Values.env.TRUST_PROXY | quote }}
+        - name: ALLOW_SHARED_TOKEN_IN_PRODUCTION
+          value: {{ .Values.env.ALLOW_SHARED_TOKEN_IN_PRODUCTION | quote }}
         {{- if .Values.secretEnv.name }}
         - name: GITHUB_TOKEN
           valueFrom:
             secretKeyRef:
               name: {{ .Values.secretEnv.name | quote }}
               key: {{ .Values.secretEnv.githubTokenKey | quote }}
+        {{- if eq .Values.env.SESSION_STORE "redis" }}
+        - name: REDIS_URL
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secretEnv.name | quote }}
+              key: {{ .Values.secretEnv.redisUrlKey | quote }}
+        {{- end }}
         {{- end }}
         {{- if .Values.env.GITHUB_CLIENT_ID }}
         - name: GITHUB_CLIENT_SECRET

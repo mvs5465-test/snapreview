@@ -1,6 +1,5 @@
 import "./env.js";
 import express from "express";
-import session from "express-session";
 import { randomUUID } from "node:crypto";
 import { appVersion, serviceName } from "./app-meta.js";
 import {
@@ -17,6 +16,7 @@ import {
 } from "./github.js";
 import { auditLog, logger, requestLogger } from "./logger.js";
 import { metricsContentType, metricsMiddleware, renderMetrics } from "./metrics.js";
+import { configureSession, regenerateSession, saveSession } from "./session.js";
 
 const app = express();
 const port = Number(process.env.PORT || 8080);
@@ -61,21 +61,7 @@ const authEnabled = Boolean(
 if (authConfigPresent && !authEnabled) {
   throw new Error("Incomplete OAuth configuration. Set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, SESSION_SECRET, and APP_BASE_URL together.");
 }
-
-if (authEnabled) {
-  app.use(session({
-    name: "octo-pane.sid",
-    secret: authEnv.sessionSecret,
-    resave: false,
-    saveUninitialized: false,
-    cookie: {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: false,
-      maxAge: 7 * 24 * 60 * 60 * 1000
-    }
-  }));
-}
+const sessionState = await configureSession(app, { authEnabled, authEnv });
 
 function esc(value) {
   return String(value)
@@ -189,13 +175,16 @@ function hasServerGithubAccess() {
 
 function readinessHealth() {
   return {
-    ok: Boolean(org && hasServerGithubAccess()),
+    ok: Boolean(org && hasServerGithubAccess() && sessionState.isReady()),
     service: serviceName,
     version: appVersion,
     checks: {
       githubOrgConfigured: Boolean(org),
       githubAccessConfigured: hasServerGithubAccess(),
-      authMode: authEnabled ? "oauth" : "shared-token"
+      authMode: sessionState.authMode,
+      sessionStoreType: sessionState.storeType,
+      sessionStoreReady: sessionState.isReady(),
+      secureCookies: sessionState.secureCookies
     },
     timestamp: new Date().toISOString()
   };
@@ -625,18 +614,19 @@ app.get("/auth/callback", async (req, res) => {
     }
 
     const viewer = await getAuthenticatedViewer(tokenJson.access_token);
+    const returnTo = req.session.returnTo || "/";
+    await regenerateSession(req);
     req.session.githubAuth = {
       accessToken: tokenJson.access_token,
       viewer
     };
+    await saveSession(req);
 
     auditLog(req, "oauth_login_success", {
       provider: provider.mode,
       viewer: viewer.login
     });
 
-    const returnTo = req.session.returnTo || "/";
-    delete req.session.returnTo;
     res.redirect(returnTo);
   } catch (error) {
     req.log.error({ err: error }, "oauth callback failed");
@@ -938,6 +928,10 @@ app.listen(port, () => {
   logger.info({
     port,
     service: serviceName,
-    version: appVersion
+    version: appVersion,
+    authMode: sessionState.authMode,
+    sessionStoreType: sessionState.storeType,
+    trustProxy: sessionState.trustProxy,
+    secureCookies: sessionState.secureCookies
   }, `snapreview listening on http://localhost:${port}`);
 });
