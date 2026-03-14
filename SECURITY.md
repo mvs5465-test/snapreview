@@ -33,17 +33,6 @@ The app does not start with a long-lived server-wide GitHub API token anymore. I
 
 In local development, those values may come from files loaded by [src/env.js](/Users/matthewschwartz/projects/github/snapreview/src/env.js). In Kubernetes, they are expected to come from Secret-backed environment variables wired in [chart/templates/deployment.yaml](/Users/matthewschwartz/projects/github/snapreview/chart/templates/deployment.yaml). The important security point is not the loading mechanism itself, but that the app boots with OAuth client credentials and session protection secrets, not with a shared operational GitHub identity.
 
-### Session data
-
-User session state is managed by `express-session` in [src/session.js](/Users/matthewschwartz/projects/github/snapreview/src/session.js). Each authenticated session stores:
-
-- `githubAuth.accessToken`: the user's GitHub OAuth access token
-- `githubAuth.viewer`: a small viewer object returned from GitHub and used for UI identity
-- `oauthState`: the temporary OAuth anti-forgery state during login
-- `returnTo`: the path to redirect the user back to after login
-
-Session cookies store only the session identifier, not the full session payload. The cookie is `HttpOnly`, `SameSite=Lax`, and uses the configured secure-cookie setting.
-
 ### CSRF state
 
 CSRF protection uses a signed token cookie created by local code in [src/security.js](/Users/matthewschwartz/projects/github/snapreview/src/security.js). The token is separate from the session payload and is validated against the header sent by the frontend before mutating requests are accepted.
@@ -64,7 +53,16 @@ Access tokens are redacted from logs, but logs and traces still carry operationa
 
 ## How Sessions Are Isolated
 
-Sessions are isolated by unique session IDs and server-side storage:
+User session state is managed by `express-session` in [src/session.js](/Users/matthewschwartz/projects/github/snapreview/src/session.js). Each authenticated session stores:
+
+- `githubAuth.accessToken`: the user's GitHub OAuth access token
+- `githubAuth.viewer`: a small viewer object returned from GitHub and used for UI identity
+- `oauthState`: the temporary OAuth anti-forgery state during login
+- `returnTo`: the path to redirect the user back to after login
+
+Session cookies store only the session identifier, not the full session payload. The cookie is `HttpOnly`, `SameSite=Lax`, and uses the configured secure-cookie setting.
+
+Sessions are then isolated by unique session IDs and server-side storage:
 
 - each browser gets its own session cookie
 - each session record is stored separately by `express-session`
