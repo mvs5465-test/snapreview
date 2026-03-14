@@ -69,11 +69,7 @@ Sessions are then isolated by unique session IDs and server-side storage:
 - session IDs are regenerated after successful OAuth login to reduce fixation risk
 - session records are not shared between users except through the backing store itself
 
-In production, Redis is the intended session store. That means coworkers can use the app concurrently across one or more app instances without sharing memory or overwriting each other’s sessions.
-
-## What Redis Does
-
-Redis is an external prebuilt system, not code owned by this repo. SnapReview uses Redis for one main security-relevant job: durable shared session storage in production.
+In production, Redis is the intended session store. Redis is an external prebuilt system, not code owned by this repo. SnapReview uses it for one main security-relevant job: durable shared session storage in production.
 
 That matters because:
 
