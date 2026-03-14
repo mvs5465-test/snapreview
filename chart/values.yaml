@@ -39,6 +39,10 @@ env:
   GITHUB_OAUTH_SCOPES: "repo read:org"
   # Deny-by-default until explicit GitHub logins are listed, e.g. "alice,bob".
   ALLOWED_GITHUB_USERS: ""
+  # Optional org override. Defaults to GITHUB_ORG/GITHUB_ORGS if empty, e.g. "engineering,platform".
+  ALLOWED_GITHUB_ORGS: ""
+  # Optional repo allowlist, e.g. "engineering/api,engineering/web".
+  ALLOWED_GITHUB_REPOSITORIES: ""
   # Public app URL used for OAuth callback generation, e.g. "https://snapreview.example.com".
   APP_BASE_URL: ""
   CACHE_TTL_MS: "120000"

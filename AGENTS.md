@@ -31,6 +31,8 @@
   - `GITHUB_CLIENT_SECRET`
   - `SESSION_SECRET`
   - `ALLOWED_GITHUB_USERS`
+  - optional `ALLOWED_GITHUB_ORGS`
+  - optional `ALLOWED_GITHUB_REPOSITORIES`
   - `APP_BASE_URL`
 - Production mode is OAuth-only.
 - Production OAuth deployments are expected to use `SESSION_STORE=redis` with `REDIS_URL`.
@@ -51,6 +53,8 @@
   - `SESSION_STORE_PREFIX`
 - Request-hardening knobs:
   - `ALLOWED_GITHUB_USERS`
+  - `ALLOWED_GITHUB_ORGS`
+  - `ALLOWED_GITHUB_REPOSITORIES`
   - `ALLOWED_ORIGINS`
   - `REQUEST_BODY_LIMIT`
   - `LOGIN_RATE_LIMIT_MAX`

@@ -8,6 +8,7 @@ The current security posture is built around:
 
 - per-user GitHub OAuth
 - an explicit GitHub user allowlist
+- explicit organization and repository scope restrictions
 - server-side sessions
 - CSRF and trusted-origin protection on mutating routes
 - a strict Content Security Policy and URL sanitization on rendered links and images
@@ -26,6 +27,8 @@ At startup, the app is expected to load a small set of server-side secrets and a
 - `GITHUB_CLIENT_SECRET`: proves the server is the legitimate OAuth client during code exchange
 - `SESSION_SECRET`: signs and protects the server-managed session cookie
 - `ALLOWED_GITHUB_USERS`: defines which GitHub logins are allowed to use the app
+- `ALLOWED_GITHUB_ORGS`: defines which GitHub orgs are in scope for the app
+- `ALLOWED_GITHUB_REPOSITORIES`: optionally narrows access to specific repositories inside the allowed org scope
 - `APP_BASE_URL`: defines the OAuth callback origin for the running deployment
 - `REDIS_URL`: connects the app to Redis when production session storage is enabled
 
@@ -41,6 +44,7 @@ Access policy:
 - The GitHub user allowlist is loaded from `ALLOWED_GITHUB_USERS`.
 - Access is deny-by-default when the allowlist is empty.
 - OAuth login is rejected for users who are not explicitly allowlisted, and existing sessions are denied if the viewer is not on the allowlist.
+- Organization access is limited to the configured org scope, and repository APIs reject repos outside the allowed org/repo policy.
 
 Session state:
 - Managed by `express-session` in [src/session.js](/Users/matthewschwartz/projects/github/snapreview/src/session.js).
