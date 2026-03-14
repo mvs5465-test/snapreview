@@ -1,11 +1,14 @@
 import "./env.js";
 import { Octokit } from "@octokit/rest";
 import { createHash } from "node:crypto";
+import { context, SpanStatusCode, trace } from "@opentelemetry/api";
 import { TtlCache } from "./cache.js";
+import { recordGithubOperation } from "./metrics.js";
 
 const DASHBOARD_TTL_MS = Number(process.env.CACHE_TTL_MS || 2 * 60 * 1000);
 const cache = new TtlCache(DASHBOARD_TTL_MS);
 const GITHUB_MODE = (process.env.GITHUB_MODE || "ghec").toLowerCase();
+const tracer = trace.getTracer("snapreview-github");
 
 function defaultApiBaseUrl() {
   if (GITHUB_MODE === "ghes") {
@@ -398,45 +401,76 @@ function buildOverview(repos, pullRequests) {
   };
 }
 
+async function observeGithubOperation(operation, attributes, fn) {
+  const span = tracer.startSpan(`github.${operation}`, {
+    attributes: {
+      "github.operation": operation,
+      ...attributes
+    }
+  });
+  const startedAt = process.hrtime.bigint();
+
+  try {
+    const result = await context.with(trace.setSpan(context.active(), span), fn);
+    const durationSeconds = Number(process.hrtime.bigint() - startedAt) / 1_000_000_000;
+    span.setStatus({ code: SpanStatusCode.OK });
+    recordGithubOperation(operation, "success", durationSeconds);
+    return result;
+  } catch (error) {
+    const durationSeconds = Number(process.hrtime.bigint() - startedAt) / 1_000_000_000;
+    span.recordException(error);
+    span.setStatus({
+      code: SpanStatusCode.ERROR,
+      message: error.message
+    });
+    recordGithubOperation(operation, "failure", durationSeconds);
+    throw error;
+  } finally {
+    span.end();
+  }
+}
+
 export async function getDashboardData(org, authToken = process.env.GITHUB_TOKEN, options = {}) {
-  const includeAdvancedMetadata = Boolean(options.includeAdvancedMetadata);
-  const cacheKey = `dashboard:${org}:${includeAdvancedMetadata ? "advanced" : "light"}:${authScopeKey(authToken)}`;
-  const cached = cache.get(cacheKey);
-  if (cached) {
-    return cached;
-  }
+  return observeGithubOperation("get_dashboard_data", { "github.org": org }, async () => {
+    const includeAdvancedMetadata = Boolean(options.includeAdvancedMetadata);
+    const cacheKey = `dashboard:${org}:${includeAdvancedMetadata ? "advanced" : "light"}:${authScopeKey(authToken)}`;
+    const cached = cache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
 
-  const octokit = createOctokit(authToken);
-  const openPrIssues = await listOpenPrIssues(octokit, org);
-  let pullRequests = openPrIssues.map(summarizeLightweightPr);
+    const octokit = createOctokit(authToken);
+    const openPrIssues = await listOpenPrIssues(octokit, org);
+    let pullRequests = openPrIssues.map(summarizeLightweightPr);
 
-  if (includeAdvancedMetadata && pullRequests.length) {
-    const metadata = await getPullRequestMetadataBatch(
-      pullRequests.map((pr) => ({
-        repoFullName: pr.repoFullName,
-        pullNumber: pr.number
-      })),
-      authToken
-    );
-    const metadataByKey = new Map(
-      metadata.map((item) => [`${item.repoFullName}#${item.pullNumber}`, item])
-    );
-    pullRequests = pullRequests.map((pr) => ({
-      ...pr,
-      ...metadataByKey.get(`${pr.repoFullName}#${pr.number}`)
-    }));
-  }
+    if (includeAdvancedMetadata && pullRequests.length) {
+      const metadata = await getPullRequestMetadataBatch(
+        pullRequests.map((pr) => ({
+          repoFullName: pr.repoFullName,
+          pullNumber: pr.number
+        })),
+        authToken
+      );
+      const metadataByKey = new Map(
+        metadata.map((item) => [`${item.repoFullName}#${item.pullNumber}`, item])
+      );
+      pullRequests = pullRequests.map((pr) => ({
+        ...pr,
+        ...metadataByKey.get(`${pr.repoFullName}#${pr.number}`)
+      }));
+    }
 
-  const data = {
-    org,
-    generatedAt: new Date().toISOString(),
-    overview: buildOverview([], pullRequests),
-    pullRequests: pullRequests.sort((left, right) => right.idleDays - left.idleDays),
-    repos: []
-  };
+    const data = {
+      org,
+      generatedAt: new Date().toISOString(),
+      overview: buildOverview([], pullRequests),
+      pullRequests: pullRequests.sort((left, right) => right.idleDays - left.idleDays),
+      repos: []
+    };
 
-  cache.set(cacheKey, data);
-  return data;
+    cache.set(cacheKey, data);
+    return data;
+  });
 }
 
 function toOwnerRepo(fullName) {
@@ -505,132 +539,144 @@ function summarizeViewerPermissions(permissions = {}) {
 }
 
 export async function getPullRequestDetails(org, repoFullName, pullNumber, authToken = process.env.GITHUB_TOKEN) {
-  const cacheKey = `pr:${org}:${repoFullName}:${pullNumber}:${authScopeKey(authToken)}`;
-  const cached = cache.get(cacheKey);
-  if (cached) {
-    return cached;
-  }
+  return observeGithubOperation(
+    "get_pull_request_details",
+    {
+      "github.org": org,
+      "github.repo_full_name": repoFullName,
+      "github.pull_number": pullNumber
+    },
+    async () => {
+      const cacheKey = `pr:${org}:${repoFullName}:${pullNumber}:${authScopeKey(authToken)}`;
+      const cached = cache.get(cacheKey);
+      if (cached) {
+        return cached;
+      }
 
-  const octokit = createOctokit(authToken);
-  const { owner, repo } = toOwnerRepo(repoFullName);
-  const pull = await octokit.pulls.get({
-    owner,
-    repo,
-    pull_number: pullNumber
-  });
+      const octokit = createOctokit(authToken);
+      const { owner, repo } = toOwnerRepo(repoFullName);
+      const pull = await octokit.pulls.get({
+        owner,
+        repo,
+        pull_number: pullNumber
+      });
 
-  const branchProtectionCache = new Map();
-  const [files, reviewComments, reviews, commits, combinedStatus, checkRuns, requiredChecks] = await Promise.all([
-    paginate(octokit, octokit.pulls.listFiles, {
-      owner,
-      repo,
-      pull_number: pullNumber,
-      per_page: 100
-    }),
-    paginate(octokit, octokit.pulls.listReviewComments, {
-      owner,
-      repo,
-      pull_number: pullNumber,
-      per_page: 100
-    }),
-    paginate(octokit, octokit.pulls.listReviews, {
-      owner,
-      repo,
-      pull_number: pullNumber,
-      per_page: 100
-    }),
-    paginate(octokit, octokit.pulls.listCommits, {
-      owner,
-      repo,
-      pull_number: pullNumber,
-      per_page: 100
-    }),
-    octokit.repos.getCombinedStatusForRef({
-      owner,
-      repo,
-      ref: pull.data.head.sha
-    }).catch(() => null),
-    octokit.checks.listForRef({
-      owner,
-      repo,
-      ref: pull.data.head.sha,
-      per_page: 100
-    }).catch(() => null),
-    getRequiredChecks(octokit, owner, repo, pull.data.base.ref, branchProtectionCache).catch(() => ({ count: 0 }))
-  ]);
+      const branchProtectionCache = new Map();
+      const [files, reviewComments, reviews, commits, combinedStatus, checkRuns, requiredChecks] = await Promise.all([
+        paginate(octokit, octokit.pulls.listFiles, {
+          owner,
+          repo,
+          pull_number: pullNumber,
+          per_page: 100
+        }),
+        paginate(octokit, octokit.pulls.listReviewComments, {
+          owner,
+          repo,
+          pull_number: pullNumber,
+          per_page: 100
+        }),
+        paginate(octokit, octokit.pulls.listReviews, {
+          owner,
+          repo,
+          pull_number: pullNumber,
+          per_page: 100
+        }),
+        paginate(octokit, octokit.pulls.listCommits, {
+          owner,
+          repo,
+          pull_number: pullNumber,
+          per_page: 100
+        }),
+        octokit.repos.getCombinedStatusForRef({
+          owner,
+          repo,
+          ref: pull.data.head.sha
+        }).catch(() => null),
+        octokit.checks.listForRef({
+          owner,
+          repo,
+          ref: pull.data.head.sha,
+          per_page: 100
+        }).catch(() => null),
+        getRequiredChecks(octokit, owner, repo, pull.data.base.ref, branchProtectionCache).catch(() => ({ count: 0 }))
+      ]);
 
-  const reviewState = summarizeReviewState(pull.data, reviews);
-  let checksState = combinedStatus && checkRuns
-    ? summarizeChecks(combinedStatus.data.state, checkRuns.data.check_runs)
-    : "none";
+      const reviewState = summarizeReviewState(pull.data, reviews);
+      let checksState = combinedStatus && checkRuns
+        ? summarizeChecks(combinedStatus.data.state, checkRuns.data.check_runs)
+        : "none";
 
-  if (
-    combinedStatus &&
-    checkRuns &&
-    checksState === "pending" &&
-    combinedStatus.data.total_count === 0 &&
-    checkRuns.data.total_count === 0
-  ) {
-    checksState = requiredChecks.count > 0 ? "missing" : "none";
-  }
+      if (
+        combinedStatus &&
+        checkRuns &&
+        checksState === "pending" &&
+        combinedStatus.data.total_count === 0 &&
+        checkRuns.data.total_count === 0
+      ) {
+        checksState = requiredChecks.count > 0 ? "missing" : "none";
+      }
 
-  const data = {
-    repoFullName,
-    pullNumber,
-    commitId: pull.data.head.sha,
-    state: pull.data.state || "open",
-    merged: Boolean(pull.data.merged),
-    title: pull.data.title,
-    url: pull.data.html_url,
-    draft: pull.data.draft,
-    author: pull.data.user?.login || "unknown",
-    body: pull.data.body || "",
-    additions: pull.data.additions || 0,
-    deletions: pull.data.deletions || 0,
-    createdAt: pull.data.created_at,
-    updatedAt: pull.data.updated_at,
-    commentCount: (pull.data.comments || 0) + (pull.data.review_comments || 0),
-    baseBranch: pull.data.base.ref,
-    headBranch: pull.data.head.ref,
-    reviewState,
-    checksState,
-    mergeable: pull.data.mergeable,
-    mergeableState: pull.data.mergeable_state || "unknown",
-    viewerPermissions: summarizeViewerPermissions(pull.data.base.repo?.permissions),
-    changedFiles: pull.data.changed_files || files.length,
-    files: files.slice(0, 25).map(summarizeFile),
-    commits: commits.map(summarizeCommit),
-    reviews: reviews
-      .filter((review) => review.state !== "PENDING")
-      .map(summarizeReview),
-    inlineComments: reviewComments.map(summarizeInlineComment),
-    truncatedFiles: files.length > 25
-  };
+      const data = {
+        repoFullName,
+        pullNumber,
+        commitId: pull.data.head.sha,
+        state: pull.data.state || "open",
+        merged: Boolean(pull.data.merged),
+        title: pull.data.title,
+        url: pull.data.html_url,
+        draft: pull.data.draft,
+        author: pull.data.user?.login || "unknown",
+        body: pull.data.body || "",
+        additions: pull.data.additions || 0,
+        deletions: pull.data.deletions || 0,
+        createdAt: pull.data.created_at,
+        updatedAt: pull.data.updated_at,
+        commentCount: (pull.data.comments || 0) + (pull.data.review_comments || 0),
+        baseBranch: pull.data.base.ref,
+        headBranch: pull.data.head.ref,
+        reviewState,
+        checksState,
+        mergeable: pull.data.mergeable,
+        mergeableState: pull.data.mergeable_state || "unknown",
+        viewerPermissions: summarizeViewerPermissions(pull.data.base.repo?.permissions),
+        changedFiles: pull.data.changed_files || files.length,
+        files: files.slice(0, 25).map(summarizeFile),
+        commits: commits.map(summarizeCommit),
+        reviews: reviews
+          .filter((review) => review.state !== "PENDING")
+          .map(summarizeReview),
+        inlineComments: reviewComments.map(summarizeInlineComment),
+        truncatedFiles: files.length > 25
+      };
 
-  cache.set(cacheKey, data);
-  return data;
+      cache.set(cacheKey, data);
+      return data;
+    }
+  );
 }
 
 export async function getPullRequestMetadataBatch(items, authToken = process.env.GITHUB_TOKEN) {
-  const normalizedItems = Array.isArray(items)
-    ? items
-      .map((item) => ({
-        repoFullName: String(item?.repoFullName || ""),
-        pullNumber: Number(item?.pullNumber)
-      }))
-      .filter((item) => item.repoFullName && Number.isFinite(item.pullNumber) && item.pullNumber > 0)
-    : [];
+  return observeGithubOperation("get_pull_request_metadata_batch", {}, async () => {
+    const normalizedItems = Array.isArray(items)
+      ? items
+        .map((item) => ({
+          repoFullName: String(item?.repoFullName || ""),
+          pullNumber: Number(item?.pullNumber)
+        }))
+        .filter((item) => item.repoFullName && Number.isFinite(item.pullNumber) && item.pullNumber > 0)
+      : [];
 
-  if (!normalizedItems.length) {
-    return [];
-  }
+    if (!normalizedItems.length) {
+      return [];
+    }
 
-  const octokit = createOctokit(authToken);
-  const branchProtectionCache = new Map();
+    const octokit = createOctokit(authToken);
+    const branchProtectionCache = new Map();
 
-  return mapLimit(normalizedItems, 5, (item) =>
-    getPullRequestMetadata(octokit, item.repoFullName, item.pullNumber, branchProtectionCache)
-  );
+    return mapLimit(normalizedItems, 5, (item) =>
+      getPullRequestMetadata(octokit, item.repoFullName, item.pullNumber, branchProtectionCache)
+    );
+  });
 }
 
 export function getGithubProviderConfig() {
@@ -645,87 +691,117 @@ export function getGithubProviderConfig() {
 }
 
 export async function getAuthenticatedViewer(authToken) {
-  const octokit = createOctokit(authToken);
-  const response = await octokit.users.getAuthenticated();
+  return observeGithubOperation("get_authenticated_viewer", {}, async () => {
+    const octokit = createOctokit(authToken);
+    const response = await octokit.users.getAuthenticated();
 
-  return {
-    login: response.data.login,
-    avatarUrl: response.data.avatar_url || "",
-    profileUrl: response.data.html_url || ""
-  };
+    return {
+      login: response.data.login,
+      avatarUrl: response.data.avatar_url || "",
+      profileUrl: response.data.html_url || ""
+    };
+  });
 }
 
 export async function submitPullRequestReview(repoFullName, pullNumber, event, body, authToken, comments = []) {
-  const octokit = createOctokit(authToken);
-  const { owner, repo } = toOwnerRepo(repoFullName);
+  return observeGithubOperation(
+    "submit_pull_request_review",
+    {
+      "github.repo_full_name": repoFullName,
+      "github.pull_number": pullNumber,
+      "github.review_event": event
+    },
+    async () => {
+      const octokit = createOctokit(authToken);
+      const { owner, repo } = toOwnerRepo(repoFullName);
 
-  const response = await octokit.pulls.createReview({
-    owner,
-    repo,
-    pull_number: pullNumber,
-    event,
-    body: body || undefined,
-    comments: comments.length ? comments.map((comment) => ({
-      path: comment.path,
-      position: comment.position || undefined,
-      body: comment.body
-    })) : undefined
-  });
+      const response = await octokit.pulls.createReview({
+        owner,
+        repo,
+        pull_number: pullNumber,
+        event,
+        body: body || undefined,
+        comments: comments.length ? comments.map((comment) => ({
+          path: comment.path,
+          position: comment.position || undefined,
+          body: comment.body
+        })) : undefined
+      });
 
-  return {
-    id: response.data.id,
-    state: response.data.state,
-    htmlUrl: response.data.html_url || "",
-    submittedAt: response.data.submitted_at || null
-  };
+      return {
+        id: response.data.id,
+        state: response.data.state,
+        htmlUrl: response.data.html_url || "",
+        submittedAt: response.data.submitted_at || null
+      };
+    }
+  );
 }
 
 export async function mergePullRequest(repoFullName, pullNumber, authToken) {
-  const octokit = createOctokit(authToken);
-  const { owner, repo } = toOwnerRepo(repoFullName);
-  const pull = await octokit.pulls.get({
-    owner,
-    repo,
-    pull_number: pullNumber
-  });
+  return observeGithubOperation(
+    "merge_pull_request",
+    {
+      "github.repo_full_name": repoFullName,
+      "github.pull_number": pullNumber
+    },
+    async () => {
+      const octokit = createOctokit(authToken);
+      const { owner, repo } = toOwnerRepo(repoFullName);
+      const pull = await octokit.pulls.get({
+        owner,
+        repo,
+        pull_number: pullNumber
+      });
 
-  const preferredMethod = pull.data.base.repo?.allow_squash_merge
-    ? "squash"
-    : pull.data.base.repo?.allow_merge_commit
-      ? "merge"
-      : pull.data.base.repo?.allow_rebase_merge
-        ? "rebase"
-        : undefined;
+      const preferredMethod = pull.data.base.repo?.allow_squash_merge
+        ? "squash"
+        : pull.data.base.repo?.allow_merge_commit
+          ? "merge"
+          : pull.data.base.repo?.allow_rebase_merge
+            ? "rebase"
+            : undefined;
 
-  const response = await octokit.pulls.merge({
-    owner,
-    repo,
-    pull_number: pullNumber,
-    merge_method: preferredMethod
-  });
+      const response = await octokit.pulls.merge({
+        owner,
+        repo,
+        pull_number: pullNumber,
+        merge_method: preferredMethod
+      });
 
-  return {
-    merged: Boolean(response.data.merged),
-    message: response.data.message || "",
-    sha: response.data.sha || ""
-  };
+      return {
+        merged: Boolean(response.data.merged),
+        message: response.data.message || "",
+        sha: response.data.sha || ""
+      };
+    }
+  );
 }
 
 export async function closePullRequest(repoFullName, pullNumber, authToken) {
-  const octokit = createOctokit(authToken);
-  const { owner, repo } = toOwnerRepo(repoFullName);
+  return observeGithubOperation(
+    "close_pull_request",
+    {
+      "github.repo_full_name": repoFullName,
+      "github.pull_number": pullNumber
+    },
+    async () => {
+      const octokit = createOctokit(authToken);
+      const { owner, repo } = toOwnerRepo(repoFullName);
 
-  const response = await octokit.pulls.update({
-    owner,
-    repo,
-    pull_number: pullNumber,
-    state: "closed"
-  });
+      const response = await octokit.pulls.update({
+        owner,
+        repo,
+        pull_number: pullNumber,
+        state: "closed"
+      });
 
-  return {
-    state: response.data.state || "closed",
-    merged: Boolean(response.data.merged)
-  };
+      return {
+        state: response.data.state || "closed",
+        merged: Boolean(response.data.merged)
+      };
+    }
+  );
 }
 
 export async function submitInlinePullRequestComment(
@@ -741,55 +817,67 @@ export async function submitInlinePullRequestComment(
   },
   authToken
 ) {
-  const octokit = createOctokit(authToken);
-  const { owner, repo } = toOwnerRepo(repoFullName);
+  return observeGithubOperation(
+    "submit_inline_pull_request_comment",
+    {
+      "github.repo_full_name": repoFullName,
+      "github.pull_number": pullNumber,
+      "github.path": path
+    },
+    async () => {
+      const octokit = createOctokit(authToken);
+      const { owner, repo } = toOwnerRepo(repoFullName);
 
-  const params = {
-    owner,
-    repo,
-    pull_number: pullNumber,
-    body,
-    commit_id: commitId,
-    path
-  };
+      const params = {
+        owner,
+        repo,
+        pull_number: pullNumber,
+        body,
+        commit_id: commitId,
+        path
+      };
 
-  if (position) {
-    params.position = position;
-  } else {
-    params.line = line;
-    params.side = side;
-  }
+      if (position) {
+        params.position = position;
+      } else {
+        params.line = line;
+        params.side = side;
+      }
 
-  const response = await octokit.pulls.createReviewComment(params);
+      const response = await octokit.pulls.createReviewComment(params);
 
-  return {
-    id: response.data.id,
-    htmlUrl: response.data.html_url || "",
-    path: response.data.path,
-    position: response.data.position || position || null,
-    line: response.data.line || line,
-    side: response.data.side || side,
-    body: response.data.body || body,
-    createdAt: response.data.created_at || new Date().toISOString(),
-    author: response.data.user?.login || "you",
-    authorAvatarUrl: response.data.user?.avatar_url || ""
-  };
+      return {
+        id: response.data.id,
+        htmlUrl: response.data.html_url || "",
+        path: response.data.path,
+        position: response.data.position || position || null,
+        line: response.data.line || line,
+        side: response.data.side || side,
+        body: response.data.body || body,
+        createdAt: response.data.created_at || new Date().toISOString(),
+        author: response.data.user?.login || "you",
+        authorAvatarUrl: response.data.user?.avatar_url || ""
+      };
+    }
+  );
 }
 
 export async function getAccessibleOrgs(authToken, configuredOrgs = []) {
-  const dedupedConfigured = [...new Set(configuredOrgs.filter(Boolean))];
+  return observeGithubOperation("get_accessible_orgs", {}, async () => {
+    const dedupedConfigured = [...new Set(configuredOrgs.filter(Boolean))];
 
-  try {
-    const octokit = createOctokit(authToken);
-    const orgs = await paginate(octokit, octokit.orgs.listForAuthenticatedUser, {
-      per_page: 100
-    });
+    try {
+      const octokit = createOctokit(authToken);
+      const orgs = await paginate(octokit, octokit.orgs.listForAuthenticatedUser, {
+        per_page: 100
+      });
 
-    const logins = orgs.map((org) => org.login);
-    return [...new Set([...dedupedConfigured, ...logins])].sort((left, right) =>
-      left.localeCompare(right)
-    );
-  } catch (error) {
-    return dedupedConfigured;
-  }
+      const logins = orgs.map((org) => org.login);
+      return [...new Set([...dedupedConfigured, ...logins])].sort((left, right) =>
+        left.localeCompare(right)
+      );
+    } catch (error) {
+      return dedupedConfigured;
+    }
+  });
 }
