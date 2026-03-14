@@ -66,3 +66,35 @@
   - app boot still works with no OTLP endpoint configured
   - `/metrics`, `/livez`, `/readyz`, and `/healthz` all respond
   - write actions still behave correctly and emit audit logs
+
+## Security Testing
+
+SnapReview manages real GitHub OAuth tokens with real write permissions (approve, merge, comment, request changes) across multiple users. Security is high priority.
+
+### Key Documents
+- `BATTLEGROUNDS.md` — primary security testing log. AI-optimized format. Contains all test entries, findings, attack vectors, evidence, and remediation notes. **This is the source of truth for security testing state.**
+- `BATTLEGROUNDS_HUMAN.md` — human-friendly summary of BATTLEGROUNDS.md. Plain language, no jargon. Kept in sync with BATTLEGROUNDS.md.
+- `CLAUDE.md` — exists only as a redirect stub. Do not use it for instructions; read AGENTS.md instead.
+
+### Sync Instructions for AI
+- Whenever you update `BATTLEGROUNDS.md` (add a test, update a status, record evidence, mark something mitigated), **also update `BATTLEGROUNDS_HUMAN.md`** to reflect the change in plain language.
+- The sync should happen in the same commit. Never let the two files diverge.
+- `BATTLEGROUNDS_HUMAN.md` does not need to match field-for-field — it should summarize the current state of each test in 1-3 plain sentences. Focus on: what was tested, what was found, what was fixed (or not yet).
+
+### Deployment Phases & Test Scope
+Security testing is phased to match deployment:
+
+**Phase 1 — Local Node.js server**
+- Focus: logic flaws, auth flow, input validation, config-dependent bypasses
+- Best tests: TEST-011, TEST-012, TEST-013, TEST-003, TEST-015, TEST-016
+- Not yet relevant: infrastructure tests (TEST-004, TEST-005, TEST-017, TEST-018)
+
+**Phase 2 — Colima k8s / ArgoCD (local-k8s-argocd + local-k8s-apps cluster)**
+- Focus: infrastructure security, secrets management, network exposure, ingress TLS
+- New concerns: Is `/metrics` reachable outside cluster? Is Redis locked down? Is `APP_BASE_URL` set correctly in Helm values? Pod running as root (TEST-004)?
+- Relevant tests: TEST-001, TEST-004, TEST-005, TEST-007, TEST-017, TEST-018, TEST-019
+
+**Phase 3 — Private work endpoint (VPN/private URL, not shared until tested)**
+- Focus: real-world attack surface, rate limiting, session security, allowlist enforcement
+- New concerns: Is "private" truly private or just obscure? Who can reach it? Is TLS end-to-end?
+- Relevant tests: TEST-014, TEST-020, TEST-021, all prior tests re-validated in prod config
