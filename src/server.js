@@ -558,7 +558,7 @@ function shell({ title, content, data }) {
       </main>
       <script type="application/json" id="initial-dashboard-data">${serializeJsonForHtml(data)}</script>
       <script src="/theme.js"></script>
-      <script type="module" src="/app.js"></script>
+      <script src="/app.js"></script>
     </body>
   </html>`;
 }

@@ -1,6 +1,27 @@
-import { renderSyntaxHighlightedLine } from "/syntax-highlight.js";
-
 (function () {
+  function fallbackEscapeHtml(value) {
+    return String(value)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+  }
+
+  let renderSyntaxHighlightedLine = (code) => ({
+    language: null,
+    html: fallbackEscapeHtml(code || "")
+  });
+
+  import("/syntax-highlight.js")
+    .then((module) => {
+      if (typeof module.renderSyntaxHighlightedLine === "function") {
+        renderSyntaxHighlightedLine = module.renderSyntaxHighlightedLine;
+      }
+    })
+    .catch(() => {
+      // Keep the diff preview functional even if the syntax helper fails to load.
+    });
+
   const page = document.body.dataset.page;
   if (page !== "pull-requests") {
     return;
