@@ -666,15 +666,6 @@
   gap: 0;
   align-items: stretch;
   min-height: 26px;
-  border-top: 1px solid rgba(208, 215, 222, 0.22);
-}
-
-:root[data-theme="dark"] .patch-line {
-  border-top-color: rgba(48, 54, 61, 0.35);
-}
-
-.patch-line:first-child {
-  border-top: 0;
 }
 
 .patch-hunk {
@@ -757,6 +748,71 @@
   white-space: pre-wrap;
   word-break: break-word;
   line-height: inherit;
+}
+
+.patch-line-text-syntax {
+  font-variant-ligatures: none;
+}
+
+.patch-line-text .syntax-comment {
+  color: #57606a;
+}
+
+.patch-line-text .syntax-string,
+.patch-line-text .syntax-symbol {
+  color: #0a7f42;
+}
+
+.patch-line-text .syntax-keyword,
+.patch-line-text .syntax-meta {
+  color: #8250df;
+  font-weight: 600;
+}
+
+.patch-line-text .syntax-number,
+.patch-line-text .syntax-literal {
+  color: #b35900;
+}
+
+.patch-line-text .syntax-type,
+.patch-line-text .syntax-tag,
+.patch-line-text .syntax-selector {
+  color: #0550ae;
+}
+
+.patch-line-text .syntax-attr,
+.patch-line-text .syntax-variable {
+  color: #953800;
+}
+
+:root[data-theme="dark"] .patch-line-text .syntax-comment {
+  color: #8b949e;
+}
+
+:root[data-theme="dark"] .patch-line-text .syntax-string,
+:root[data-theme="dark"] .patch-line-text .syntax-symbol {
+  color: #7ee787;
+}
+
+:root[data-theme="dark"] .patch-line-text .syntax-keyword,
+:root[data-theme="dark"] .patch-line-text .syntax-meta {
+  color: #d2a8ff;
+}
+
+:root[data-theme="dark"] .patch-line-text .syntax-number,
+:root[data-theme="dark"] .patch-line-text .syntax-literal {
+  color: #ffa657;
+}
+
+:root[data-theme="dark"] .patch-line-text .syntax-type,
+:root[data-theme="dark"] .patch-line-text .syntax-tag,
+:root[data-theme="dark"] .patch-line-text .syntax-selector {
+  color: #79c0ff;
+}
+
+:root[data-theme="dark"] .patch-line-text .syntax-attr,
+:root[data-theme="dark"] .patch-line-text .syntax-variable {
+  color: #ffb86b;
 }
 
 .inline-comment-trigger,

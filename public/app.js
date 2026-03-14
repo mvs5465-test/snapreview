@@ -1,4 +1,27 @@
 (function () {
+  function fallbackEscapeHtml(value) {
+    return String(value)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+  }
+
+  let renderSyntaxHighlightedLine = (code) => ({
+    language: null,
+    html: fallbackEscapeHtml(code || "")
+  });
+
+  import("/syntax-highlight.js")
+    .then((module) => {
+      if (typeof module.renderSyntaxHighlightedLine === "function") {
+        renderSyntaxHighlightedLine = module.renderSyntaxHighlightedLine;
+      }
+    })
+    .catch(() => {
+      // Keep the diff preview functional even if the syntax helper fails to load.
+    });
+
   const page = document.body.dataset.page;
   if (page !== "pull-requests") {
     return;
@@ -890,6 +913,12 @@
             ? " "
             : "";
       const lineText = line.commentable ? line.text.slice(1) : line.text;
+      const syntax = line.commentable ? renderSyntaxHighlightedLine(lineText || " ", file.filename) : null;
+      const lineTextHtml = line.commentable
+        ? syntax.html
+        : escapeHtml(lineText || " ");
+      const syntaxAttribute = syntax?.language ? ` data-syntax-language="${escapeHtml(syntax.language)}"` : "";
+      const syntaxClass = syntax?.language ? " patch-line-text-syntax" : "";
 
       return `<div class="patch-line patch-${line.kind}" data-patch-line>
         <div class="patch-line-gutter">
@@ -898,7 +927,7 @@
         </div>
         <button class="patch-line-code" type="button"${line.commentable ? ' data-inline-comment-focus' : " disabled"}>
           <span class="patch-line-symbol patch-line-symbol-${line.kind}" aria-hidden="true">${escapeHtml(lineSymbol || " ")}</span>
-          <span class="patch-line-text">${escapeHtml(lineText || " ")}</span>
+          <span class="patch-line-text${syntaxClass}"${syntaxAttribute}>${lineTextHtml}</span>
         </button>
         ${line.commentable ? '<button class="inline-comment-trigger" type="button" data-inline-comment-trigger aria-label="Add inline comment"><span class="octicon">' + iconSvg.comment + '</span></button>' : '<span class="inline-comment-trigger-spacer"></span>'}
         <div class="patch-line-thread">

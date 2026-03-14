@@ -25,6 +25,7 @@ import {
   parseAllowedGithubRepositories,
   parseAllowedGithubUsers
 } from "./access-control.js";
+import { buildAuthorizationDiagnostics } from "./authz-diagnostics.js";
 import { auditLog, logger, requestLogger } from "./logger.js";
 import { applyClientSessionState } from "./client-state.js";
 import { metricsContentType, metricsMiddleware, renderMetrics } from "./metrics.js";
@@ -300,6 +301,13 @@ function mutationAuthorizationError(context, kind) {
   }
 
   return null;
+}
+
+function auditAuthorizationFailure(req, event, details, context) {
+  auditLog(req, event, {
+    ...details,
+    authorizationContext: buildAuthorizationDiagnostics(context)
+  }, "failure");
 }
 
 function denyAccess(req, res, { apiMessage = "Access denied.", pageMessage = "Access denied." } = {}) {
@@ -934,6 +942,7 @@ app.post("/api/pull-request-review", requireAuth, writeRateLimiter, requireTrust
     return;
   }
 
+  let reviewSubmitted = false;
   try {
     await withServerSpan("snapreview.pull_request_review", {
       "github.repo_full_name": String(repo),
@@ -945,12 +954,12 @@ app.post("/api/pull-request-review", requireAuth, writeRateLimiter, requireTrust
       const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
       const authorizationError = mutationAuthorizationError(context, "review");
       if (authorizationError) {
-        auditLog(req, "pull_request_review", {
+        auditAuthorizationFailure(req, "pull_request_review", {
           repo,
           pullNumber,
           action,
           error: authorizationError.message
-        }, "failure");
+        }, context);
         res.status(authorizationError.status).json({ error: authorizationError.message });
         return;
       }
@@ -964,6 +973,7 @@ app.post("/api/pull-request-review", requireAuth, writeRateLimiter, requireTrust
         normalizedComments
       );
 
+      reviewSubmitted = true;
       res.json({
         ok: true,
         review: result
@@ -987,12 +997,14 @@ app.post("/api/pull-request-review", requireAuth, writeRateLimiter, requireTrust
     return;
   }
 
-  auditLog(req, "pull_request_review", {
-    repo,
-    pullNumber,
-    action,
-    inlineCommentCount: normalizedComments.length
-  });
+  if (reviewSubmitted) {
+    auditLog(req, "pull_request_review", {
+      repo,
+      pullNumber,
+      action,
+      inlineCommentCount: normalizedComments.length
+    });
+  }
 });
 
 app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
@@ -1021,6 +1033,7 @@ app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requ
     return;
   }
 
+  let inlineCommentSubmitted = false;
   try {
     await withServerSpan("snapreview.pull_request_inline_comment", {
       "github.repo_full_name": String(repo),
@@ -1032,12 +1045,12 @@ app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requ
       const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
       const authorizationError = mutationAuthorizationError(context, "inline-comment");
       if (authorizationError) {
-        auditLog(req, "pull_request_inline_comment", {
+        auditAuthorizationFailure(req, "pull_request_inline_comment", {
           repo,
           pullNumber,
           path,
           error: authorizationError.message
-        }, "failure");
+        }, context);
         res.status(authorizationError.status).json({ error: authorizationError.message });
         return;
       }
@@ -1056,6 +1069,7 @@ app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requ
         accessToken
       );
 
+      inlineCommentSubmitted = true;
       res.json({
         ok: true,
         comment: result
@@ -1079,11 +1093,13 @@ app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requ
     return;
   }
 
-  auditLog(req, "pull_request_inline_comment", {
-    repo,
-    pullNumber,
-    path
-  });
+  if (inlineCommentSubmitted) {
+    auditLog(req, "pull_request_inline_comment", {
+      repo,
+      pullNumber,
+      path
+    });
+  }
 });
 
 app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
@@ -1099,6 +1115,7 @@ app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTruste
     return;
   }
 
+  let mergeCompleted = false;
   try {
     await withServerSpan("snapreview.pull_request_merge", {
       "github.repo_full_name": String(repo),
@@ -1109,16 +1126,17 @@ app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTruste
       const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
       const authorizationError = mutationAuthorizationError(context, "merge");
       if (authorizationError) {
-        auditLog(req, "pull_request_merge", {
+        auditAuthorizationFailure(req, "pull_request_merge", {
           repo,
           pullNumber,
           error: authorizationError.message
-        }, "failure");
+        }, context);
         res.status(authorizationError.status).json({ error: authorizationError.message });
         return;
       }
 
       const result = await mergePullRequest(String(repo), pullNumber, accessToken);
+      mergeCompleted = true;
       res.json(result);
     });
   } catch (error) {
@@ -1138,10 +1156,12 @@ app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTruste
     return;
   }
 
-  auditLog(req, "pull_request_merge", {
-    repo,
-    pullNumber
-  });
+  if (mergeCompleted) {
+    auditLog(req, "pull_request_merge", {
+      repo,
+      pullNumber
+    });
+  }
 });
 
 app.post("/api/pull-request-close", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
@@ -1157,6 +1177,7 @@ app.post("/api/pull-request-close", requireAuth, writeRateLimiter, requireTruste
     return;
   }
 
+  let closeCompleted = false;
   try {
     await withServerSpan("snapreview.pull_request_close", {
       "github.repo_full_name": String(repo),
@@ -1167,16 +1188,17 @@ app.post("/api/pull-request-close", requireAuth, writeRateLimiter, requireTruste
       const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
       const authorizationError = mutationAuthorizationError(context, "close");
       if (authorizationError) {
-        auditLog(req, "pull_request_close", {
+        auditAuthorizationFailure(req, "pull_request_close", {
           repo,
           pullNumber,
           error: authorizationError.message
-        }, "failure");
+        }, context);
         res.status(authorizationError.status).json({ error: authorizationError.message });
         return;
       }
 
       const result = await closePullRequest(String(repo), pullNumber, accessToken);
+      closeCompleted = true;
       res.json(result);
     });
   } catch (error) {
@@ -1196,10 +1218,12 @@ app.post("/api/pull-request-close", requireAuth, writeRateLimiter, requireTruste
     return;
   }
 
-  auditLog(req, "pull_request_close", {
-    repo,
-    pullNumber
-  });
+  if (closeCompleted) {
+    auditLog(req, "pull_request_close", {
+      repo,
+      pullNumber
+    });
+  }
 });
 
 app.get("/metrics", async (req, res) => {
