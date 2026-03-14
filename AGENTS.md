@@ -3,7 +3,7 @@
 ## Product
 - SnapReview is a focused GitHub pull request review workspace.
 - The current app is a small Node 20 Express service with server-rendered HTML plus static frontend assets in `public/`.
-- The repo directory is still `octo-pane`, but the product direction and GitHub repo name are `snapreview`.
+- The repo directory is `snapreview`, and the product and GitHub repo name are also `snapreview`.
 
 ## Architecture
 - `src/bootstrap.js` starts OpenTelemetry, then loads the app.
@@ -25,13 +25,13 @@
 ## Runtime Config
 - Required baseline:
   - `GITHUB_ORG`
-  - one of `GITHUB_TOKEN` or full OAuth config
+- full OAuth config
 - OAuth mode requires:
   - `GITHUB_CLIENT_ID`
   - `GITHUB_CLIENT_SECRET`
   - `SESSION_SECRET`
   - `APP_BASE_URL`
-- Production mode defaults to OAuth-only. Shared-token production is blocked unless `ALLOW_SHARED_TOKEN_IN_PRODUCTION=true` is set explicitly.
+- Production mode is OAuth-only.
 - Production OAuth deployments are expected to use `SESSION_STORE=redis` with `REDIS_URL`.
 - Observability knobs:
   - `LOG_LEVEL`

@@ -79,7 +79,6 @@
   state.filters.orgs = new Set(state.dashboard.orgOptions || []);
 
   const REFRESH_STORAGE_KEY = "snapreview-auto-refresh-seconds";
-  const LEGACY_REFRESH_STORAGE_KEY = "octo-pane-auto-refresh-seconds";
   const MIN_REFRESH_SECONDS = 30;
   let refreshTimer = null;
   let refreshTelemetryTimer = null;
@@ -100,19 +99,7 @@
   }
 
   function readRefreshStorageValue() {
-    const currentValue = localStorage.getItem(REFRESH_STORAGE_KEY);
-    if (currentValue) {
-      return currentValue;
-    }
-
-    const legacyValue = localStorage.getItem(LEGACY_REFRESH_STORAGE_KEY);
-    if (legacyValue) {
-      localStorage.setItem(REFRESH_STORAGE_KEY, legacyValue);
-      localStorage.removeItem(LEGACY_REFRESH_STORAGE_KEY);
-      return legacyValue;
-    }
-
-    return "off";
+    return localStorage.getItem(REFRESH_STORAGE_KEY) || "off";
   }
 
   function humanizeStatus(status) {

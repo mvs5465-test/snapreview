@@ -2,14 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const DEFAULT_JSON_SECRETS_FILES = [
-  join(homedir(), ".secrets", "snapreview.json"),
-  join(homedir(), ".secrets", "octo-pane.json")
-];
-const DEFAULT_ENV_SECRETS_FILES = [
-  join(homedir(), ".secrets", "snapreview.env"),
-  join(homedir(), ".secrets", "octo-pane.env")
-];
+const DEFAULT_JSON_SECRETS_FILE = join(homedir(), ".secrets", "snapreview.json");
+const DEFAULT_ENV_SECRETS_FILE = join(homedir(), ".secrets", "snapreview.env");
 
 function applyEntries(entries) {
   for (const [key, value] of entries) {
@@ -68,7 +62,7 @@ function loadEnvSecretsFile(filePath) {
 }
 
 export function loadSecretEnvFile() {
-  const explicitFilePath = process.env.SNAPREVIEW_SECRETS_FILE || process.env.OCTO_PANE_SECRETS_FILE;
+  const explicitFilePath = process.env.SNAPREVIEW_SECRETS_FILE;
   if (explicitFilePath) {
     if (explicitFilePath.endsWith(".json")) {
       loadJsonSecretsFile(explicitFilePath);
@@ -79,17 +73,11 @@ export function loadSecretEnvFile() {
     return;
   }
 
-  for (const filePath of DEFAULT_JSON_SECRETS_FILES) {
-    if (loadJsonSecretsFile(filePath)) {
-      return;
-    }
+  if (loadJsonSecretsFile(DEFAULT_JSON_SECRETS_FILE)) {
+    return;
   }
 
-  for (const filePath of DEFAULT_ENV_SECRETS_FILES) {
-    if (loadEnvSecretsFile(filePath)) {
-      return;
-    }
-  }
+  loadEnvSecretsFile(DEFAULT_ENV_SECRETS_FILE);
 }
 
 loadSecretEnvFile();

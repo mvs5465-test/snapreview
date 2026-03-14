@@ -66,8 +66,6 @@ spec:
           value: {{ .Values.env.SESSION_COOKIE_SECURE | quote }}
         - name: TRUST_PROXY
           value: {{ .Values.env.TRUST_PROXY | quote }}
-        - name: ALLOW_SHARED_TOKEN_IN_PRODUCTION
-          value: {{ .Values.env.ALLOW_SHARED_TOKEN_IN_PRODUCTION | quote }}
         - name: ALLOWED_ORIGINS
           value: {{ .Values.env.ALLOWED_ORIGINS | quote }}
         - name: REQUEST_BODY_LIMIT
@@ -77,11 +75,6 @@ spec:
         - name: WRITE_RATE_LIMIT_MAX
           value: {{ .Values.env.WRITE_RATE_LIMIT_MAX | quote }}
         {{- if .Values.secretEnv.name }}
-        - name: GITHUB_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: {{ .Values.secretEnv.name | quote }}
-              key: {{ .Values.secretEnv.githubTokenKey | quote }}
         {{- if eq .Values.env.SESSION_STORE "redis" }}
         - name: REDIS_URL
           valueFrom:
