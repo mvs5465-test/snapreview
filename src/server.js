@@ -28,6 +28,7 @@ import {
 import { auditLog, logger, requestLogger } from "./logger.js";
 import { applyClientSessionState } from "./client-state.js";
 import { metricsContentType, metricsMiddleware, renderMetrics } from "./metrics.js";
+import { getPreauthConfig, hasPreauthIdentity, isPreauthBypassPath, readPreauthIdentity } from "./preauth.js";
 import { attachCsrfToken, helmetMiddleware, loginRateLimiter, requireCsrf, requireTrustedOrigin, writeRateLimiter } from "./security.js";
 import { configureSession, regenerateSession, saveSession } from "./session.js";
 
@@ -42,6 +43,7 @@ const configuredOrgs = (process.env.GITHUB_ORGS || org)
   .filter(Boolean);
 const allowedGithubOrgs = parseAllowedGithubOrgs(process.env.ALLOWED_GITHUB_ORGS, configuredOrgs);
 const allowedGithubRepositories = parseAllowedGithubRepositories();
+const preauth = getPreauthConfig();
 
 if (!org) {
   throw new Error("Missing GITHUB_ORG environment variable.");
@@ -51,7 +53,6 @@ app.disable("x-powered-by");
 app.use(requestLogger);
 app.use(metricsMiddleware);
 app.use(helmetMiddleware);
-app.use(express.static("public"));
 app.use(express.json({
   limit: process.env.REQUEST_BODY_LIMIT || "256kb"
 }));
@@ -75,6 +76,8 @@ if (!authEnabled) {
   throw new Error("OAuth is required. Set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, SESSION_SECRET, and APP_BASE_URL.");
 }
 const sessionState = await configureSession(app, { authEnabled, authEnv });
+app.use(requirePreauth);
+app.use(express.static("public"));
 
 async function withServerSpan(name, attributes, fn) {
   const span = serverTracer.startSpan(name, { attributes });
@@ -227,6 +230,9 @@ function readinessHealth() {
       allowedOrgsCount: allowedGithubOrgs.size,
       allowedRepositoriesConfigured: allowedGithubRepositories.size > 0,
       allowedRepositoriesCount: allowedGithubRepositories.size,
+      preauthMode: preauth.mode,
+      preauthIdentityHeader: preauth.identityHeader,
+      preauthEmailHeader: preauth.emailHeader,
       authMode: sessionState.authMode,
       sessionStoreType: sessionState.storeType,
       sessionStoreReady: sessionState.isReady(),
@@ -314,6 +320,43 @@ function denyAccess(req, res, { apiMessage = "Access denied.", pageMessage = "Ac
   res.status(403).send(pageMessage);
 }
 
+function denyPreauth(req, res) {
+  const respond = () => {
+    if (req.path.startsWith("/api/")) {
+      res.status(401).json({ error: "Upstream pre-authentication is required." });
+      return;
+    }
+
+    res.status(401).send("Upstream pre-authentication is required.");
+  };
+
+  if (req.session) {
+    req.session.destroy(() => respond());
+    return;
+  }
+
+  respond();
+}
+
+function requirePreauth(req, res, next) {
+  if (!preauth.enabled || isPreauthBypassPath(req.path)) {
+    next();
+    return;
+  }
+
+  if (!hasPreauthIdentity(req.headers, preauth)) {
+    auditLog(req, "access_denied", {
+      reason: "missing_preauth_identity",
+      preauthMode: preauth.mode
+    }, "failure");
+    denyPreauth(req, res);
+    return;
+  }
+
+  req.preauth = readPreauthIdentity(req.headers, preauth);
+  next();
+}
+
 function requireAllowedRepository(req, res, repoFullName) {
   if (isRepositoryAllowed(repoFullName, allowedGithubOrgs, allowedGithubRepositories)) {
     return true;
@@ -370,6 +413,7 @@ function renderLoginPage() {
             <p class="eyebrow">Authentication Required</p>
             <h1 class="hero-brand">${lightningLogo()}<span>Sign in to SnapReview</span></h1>
             <p class="subtle">Use your ${esc(provider.mode.toUpperCase())} account to view and act on pull requests.</p>
+            ${preauth.enabled ? `<p class="subtle">Upstream workforce authentication is active before GitHub sign-in.</p>` : ""}
           </div>
         </section>
         <section class="table-card auth-card">
@@ -1175,6 +1219,8 @@ app.listen(port, () => {
     service: serviceName,
     version: appVersion,
     authMode: sessionState.authMode,
+    preauthMode: preauth.mode,
+    preauthIdentityHeader: preauth.identityHeader,
     sessionStoreType: sessionState.storeType,
     trustProxy: sessionState.trustProxy,
     secureCookies: sessionState.secureCookies,

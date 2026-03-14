@@ -9,6 +9,7 @@ The current security posture is built around:
 - per-user GitHub OAuth
 - an explicit GitHub user allowlist
 - explicit organization and repository scope restrictions
+- optional upstream workforce pre-authentication through a trusted ingress header
 - server-side sessions
 - CSRF and trusted-origin protection on mutating routes
 - a strict Content Security Policy and URL sanitization on rendered links and images
@@ -31,6 +32,9 @@ At startup, the app is expected to load a small set of server-side secrets and a
 - `ALLOWED_GITHUB_REPOSITORIES`: optionally narrows access to specific repositories inside the allowed org scope
 - `APP_BASE_URL`: defines the OAuth callback origin for the running deployment
 - `REDIS_URL`: connects the app to Redis when production session storage is enabled
+- `PREAUTH_MODE`: optionally requires a trusted upstream identity header before the app serves normal routes
+- `PREAUTH_IDENTITY_HEADER`: names the trusted upstream principal header when pre-auth mode is enabled
+- `PREAUTH_EMAIL_HEADER`: names the trusted upstream email header when pre-auth mode is enabled
 
 The app boots with OAuth client credentials and session-protection secrets, then obtains per-user GitHub access tokens only after a user completes login.
 
@@ -41,6 +45,7 @@ In local development, those values may be loaded by [src/env.js](/Users/matthews
 The app stores a small amount of security-relevant data server-side.
 
 Access policy:
+- When `PREAUTH_MODE=trusted-header`, normal app routes require a trusted upstream identity header before GitHub login begins.
 - The GitHub user allowlist is loaded from `ALLOWED_GITHUB_USERS`.
 - Access is deny-by-default when the allowlist is empty.
 - OAuth login is rejected for users who are not explicitly allowlisted, and existing sessions are denied if the viewer is not on the allowlist.
@@ -107,6 +112,7 @@ Security-sensitive behavior delegated to prebuilt or external systems includes:
 
 - Redis for production session persistence
 - GitHub for identity, OAuth token issuance, and repository authorization
+- `oauth2-proxy`, Keycloak, and ingress policy when upstream workforce pre-auth is enabled
 - Express session middleware for cookie and session mechanics
 - `helmet` and `express-rate-limit` for parts of HTTP hardening
 - ingress, VPN, DNS, and TLS termination layers for network exposure and transport protection
@@ -134,6 +140,7 @@ The security posture described here assumes:
 
 - the app is behind HTTPS
 - `TRUST_PROXY` matches the real ingress chain
+- trusted pre-auth headers are stripped and rewritten by the ingress/auth proxy before requests reach the app
 - production uses `SESSION_STORE=redis`
 - secrets are injected securely and rotated outside the app
 - access is restricted to trusted internal users, ideally via a VPN-only endpoint

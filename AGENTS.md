@@ -34,6 +34,9 @@
   - optional `ALLOWED_GITHUB_ORGS`
   - optional `ALLOWED_GITHUB_REPOSITORIES`
   - `APP_BASE_URL`
+  - optional `PREAUTH_MODE=trusted-header`
+  - optional `PREAUTH_IDENTITY_HEADER`
+  - optional `PREAUTH_EMAIL_HEADER`
 - Production mode is OAuth-only.
 - Production OAuth deployments are expected to use `SESSION_STORE=redis` with `REDIS_URL`.
 - Observability knobs:
@@ -55,6 +58,9 @@
   - `ALLOWED_GITHUB_USERS`
   - `ALLOWED_GITHUB_ORGS`
   - `ALLOWED_GITHUB_REPOSITORIES`
+  - `PREAUTH_MODE`
+  - `PREAUTH_IDENTITY_HEADER`
+  - `PREAUTH_EMAIL_HEADER`
   - `ALLOWED_ORIGINS`
   - `REQUEST_BODY_LIMIT`
   - `LOGIN_RATE_LIMIT_MAX`
