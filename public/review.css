@@ -665,7 +665,7 @@
   grid-template-columns: 58px minmax(0, 1fr) 28px;
   gap: 0;
   align-items: stretch;
-  min-height: 26px;
+  min-height: 22px;
 }
 
 .patch-hunk {
@@ -684,10 +684,10 @@
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  padding: 0 8px;
+  padding: 0 7px;
   border-right: 1px solid rgba(208, 215, 222, 0.6);
   font-size: 0.74rem;
-  line-height: 1.1;
+  line-height: 1.05;
 }
 
 :root[data-theme="dark"] .patch-line-gutter {
@@ -711,10 +711,10 @@
   border: 0;
   background: transparent;
   color: inherit;
-  padding: 0 8px;
+  padding: 0 7px;
   font-family: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Monaco, Consolas, monospace;
   font-size: 0.79rem;
-  line-height: 1.2;
+  line-height: 1.05;
   cursor: pointer;
   appearance: none;
 }
@@ -823,7 +823,7 @@
   width: 28px;
   border-left: 1px solid rgba(208, 215, 222, 0.6);
   background: rgba(208, 215, 222, 0.12);
-  min-height: 26px;
+  min-height: 22px;
 }
 
 :root[data-theme="dark"] .inline-comment-trigger,
