@@ -19,23 +19,19 @@ The current app includes:
 
 ## What Data Is Stored
 
-### Local secret files and environment
+### Startup auth material
 
-Local development secrets can be loaded from:
+When the app starts, it is expected to load a small set of server-side authentication and session secrets into process environment variables. The important startup auth inputs are:
 
-- `~/.secrets/snapreview.json`
-- `~/.secrets/snapreview.env`
-- a custom file pointed to by `SNAPREVIEW_SECRETS_FILE`
+- `GITHUB_CLIENT_ID`: identifies the OAuth application to GitHub during login initiation
+- `GITHUB_CLIENT_SECRET`: proves to GitHub that the server is the legitimate OAuth client during code exchange
+- `SESSION_SECRET`: signs and protects the server-managed session cookie
+- `APP_BASE_URL`: defines the OAuth callback URL origin and ties the login flow to the intended deployment address
+- `REDIS_URL`: gives the app access to the external Redis instance used for production session storage
 
-Those files are read by local code in [src/env.js](/Users/matthewschwartz/projects/github/snapreview/src/env.js) and copied into process environment variables if the variables are not already set. Typical secret values include:
+The app does not start with a long-lived server-wide GitHub API token anymore. Instead, it starts with the credentials needed to run the OAuth flow safely, and it acquires per-user GitHub access tokens only after an individual user completes login.
 
-- `GITHUB_CLIENT_ID`
-- `GITHUB_CLIENT_SECRET`
-- `SESSION_SECRET`
-- `REDIS_URL`
-- `APP_BASE_URL`
-
-In Kubernetes, those values are expected to come from a Secret mounted through environment variables in [chart/templates/deployment.yaml](/Users/matthewschwartz/projects/github/snapreview/chart/templates/deployment.yaml).
+In local development, those values may come from files loaded by [src/env.js](/Users/matthewschwartz/projects/github/snapreview/src/env.js). In Kubernetes, they are expected to come from Secret-backed environment variables wired in [chart/templates/deployment.yaml](/Users/matthewschwartz/projects/github/snapreview/chart/templates/deployment.yaml). The important security point is not the loading mechanism itself, but that the app boots with OAuth client credentials and session protection secrets, not with a shared operational GitHub identity.
 
 ### Session data
 
