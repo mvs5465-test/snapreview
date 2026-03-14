@@ -45,6 +45,14 @@ env:
   ALLOWED_GITHUB_REPOSITORIES: ""
   # Public app URL used for OAuth callback generation, e.g. "https://snapreview.example.com".
   APP_BASE_URL: ""
+  # Optional front-door workforce auth gate. Use "trusted-header" behind oauth2-proxy/istio; keep "disabled" locally.
+  PREAUTH_MODE: "disabled"
+  # oauth2-proxy commonly sets x-auth-request-user / x-auth-request-email after Keycloak login.
+  PREAUTH_IDENTITY_HEADER: "x-auth-request-user"
+  PREAUTH_EMAIL_HEADER: "x-auth-request-email"
+  # Optional trusted groups header and allowlist, e.g. "snapreview-users,platform-admins".
+  PREAUTH_GROUPS_HEADER: "x-auth-request-groups"
+  PREAUTH_ALLOWED_GROUPS: ""
   CACHE_TTL_MS: "120000"
   LOG_LEVEL: "info"
   OTEL_SERVICE_NAME: "snapreview"
