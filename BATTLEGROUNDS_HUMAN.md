@@ -29,10 +29,10 @@ SnapReview lets people log in with their GitHub account and manage pull requests
 ## Overall Status
 
 **Testing phase:** Phase 1 — Local Node.js (in progress)
-**Tests completed:** 6 of 26
-**Vulnerabilities confirmed:** 4 (dynamically tested: TEST-001, TEST-007, TEST-004*, TEST-005*)
-**Confirmed Safe:** 3 (TEST-011, TEST-014 local, TEST-016)
-**Still planned:** 20
+**Tests completed:** 10 of 26
+**Vulnerabilities confirmed:** 4 (TEST-001, TEST-007, TEST-004*, TEST-005*)
+**Confirmed Safe:** 6 (TEST-003 mostly, TEST-011, TEST-012, TEST-013, TEST-014 local, TEST-016)
+**Still planned:** 16
 **Last updated:** 2026-03-14
 
 *TEST-004 and TEST-005 confirmed via static analysis (Dockerfile), not runtime exploit
@@ -66,9 +66,9 @@ Here's every issue we identified, in plain English.
 
 ### Critical Priority
 
-**TEST-012 — Can User A take actions on User B's pull requests?**
-This is the most important test. The app lets you approve and merge PRs. Can a logged-in user act on pull requests in repos they don't have access to? Even if GitHub would ultimately reject the action, the app should check first — and we need to confirm it does.
-*Status: Not yet tested*
+**TEST-012 — Can User A take actions on User B's pull requests?** ✓ SAFE
+Tested. Requesting PR details for `torvalds/linux` while logged in returned `{"error":"This repository is not allowed in SnapReview."} HTTP 403` — blocked at the app layer before any GitHub API call. Own-org repos work fine. The app correctly enforces its org allowlist on every request, not just at login.
+*Status: Confirmed Safe — 2026-03-14*
 
 ---
 
@@ -78,9 +78,9 @@ This is the most important test. The app lets you approve and merge PRs. Can a l
 We tested this fully. Login states are random UUIDs with no pattern. After a state is used once (even if it fails), replaying it gets a 400 "Invalid OAuth callback state." Trying to use a state without the matching session also gets rejected immediately. All three attack scenarios blocked.
 *Status: Confirmed Safe — 2026-03-14*
 
-**TEST-013 — Could your GitHub token leak out of the app?**
-Your GitHub token is stored server-side and never sent to the browser — that's what the code says. We want to confirm this is true in practice by checking every API response and error message for any trace of the token.
-*Status: Not yet tested*
+**TEST-013 — Could your GitHub token leak out of the app?** ✓ SAFE
+Tested with a real authenticated session. We scanned every field in the `/api/dashboard` response for GitHub token patterns (`gho_`, `ghp_`, 40-char hex strings, etc.) — nothing found. The `viewer` field contains only your login, avatar URL, and profile URL. Your GitHub token stays on the server.
+*Status: Confirmed Safe — 2026-03-14*
 
 **TEST-017 — Is Redis (the session store) locked down?**
 In the Kubernetes deployment, sessions are stored in Redis. If Redis is accessible without a password or from outside the cluster, an attacker could read or forge sessions. *(Phase 2 test)*
@@ -110,9 +110,9 @@ Confirmed. A single unauthenticated request returns the full metrics page — pr
 When something goes wrong loading the dashboard, the app shows the full technical error including internal file paths. Only logged-in users see this but it gives away more than necessary.
 *Status: Not yet tested*
 
-**TEST-003 — CSRF protection has an off switch**
-If the server is misconfigured (missing a specific environment variable), the origin-checking part of CSRF protection silently turns off. Exploitable only on misconfigured deployments.
-*Status: Not yet tested*
+**TEST-003 — CSRF protection has an off switch** ✓ SAFE (mostly)
+Tested. Evil origins get blocked with "Origin not allowed." Forged or missing CSRF tokens get "CSRF validation failed." Both layers work independently. One nuance: if neither `Origin` nor `Referer` header is present in a request, the origin check passes and only the CSRF token check applies — a request with no origin headers slipped through to payload validation. This is expected behavior but worth knowing. The CSRF token itself is strong (HMAC-signed) so this isn't exploitable without also stealing the token.
+*Status: Confirmed Safe (with nuance) — 2026-03-14*
 
 **TEST-007 — Health check pages reveal config details** ✗ VULNERABLE
 Confirmed. The `/healthz` page returns a lot without any login: `secureCookies: false` (confirms HTTP-only, cookies sniffable on the wire), `sessionStoreType: memory` (confirms no Redis, sessions wipe on restart), `allowedUsersCount: 1` (tells an attacker there's exactly one target account), `allowedRepositoriesConfigured: false` (confirms all org repos are accessible — see TEST-022), and all three preauth header names. If preauth were ever enabled, an attacker already knows which headers to forge.

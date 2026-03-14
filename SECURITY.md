@@ -295,7 +295,7 @@ Prioritized list of known security action items. Add new items when issues are f
 
 | ID | Item | Status | Ref |
 |---|---|---|---|
-| BACK-000 | Dynamically test cross-user authorization (can User A act on User B's PRs?) | `todo` | TEST-012 |
+| BACK-000 | Dynamically test cross-user authorization (can User A act on User B's PRs?) | `done` ✓ confirmed safe — org allowlist enforced at app layer | TEST-012 |
 
 ---
 

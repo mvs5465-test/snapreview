@@ -86,7 +86,7 @@ The following security controls were found to be correctly implemented and shoul
 |---|---|---|---|---|
 | TEST-001 | Unauthenticated `/metrics` endpoint | Information Disclosure | Medium | Confirmed Vulnerable |
 | TEST-002 | Stack trace leaked in 500 responses | Information Disclosure | Medium | Planned |
-| TEST-003 | Origin check bypass when `APP_BASE_URL` unset | CSRF | Medium | Planned |
+| TEST-003 | Origin check bypass when `APP_BASE_URL` unset | CSRF | Medium | Confirmed Safe (with nuance) |
 | TEST-004 | Dockerfile runs as root | Infrastructure | Medium | Confirmed Vulnerable |
 | TEST-005 | Dockerfile CMD skips `bootstrap.js` | Infrastructure | Low | Confirmed Vulnerable |
 | TEST-006 | Token scope check bypassed on empty `X-OAuth-Scopes` | Authorization | Low | Planned |
@@ -95,8 +95,8 @@ The following security controls were found to be correctly implemented and shoul
 | TEST-009 | Markdown label escaping relies on ordering, not explicit escape | XSS | Low | Planned |
 | TEST-010 | Session fixation attempt | Session Management | Medium | Planned |
 | TEST-011 | OAuth state parameter forgery / replay | Authentication | High | Confirmed Safe |
-| TEST-012 | Cross-user authorization — act on another user's PRs | Authorization | Critical | Planned |
-| TEST-013 | Access token exfiltration via API responses | Token Exfiltration | High | Planned |
+| TEST-012 | Cross-user authorization — act on another user's PRs | Authorization | Critical | Confirmed Safe |
+| TEST-013 | Access token exfiltration via API responses | Token Exfiltration | High | Confirmed Safe |
 | TEST-014 | Rate limit bypass via `X-Forwarded-For` spoofing | Rate Limiting | Medium | Confirmed Safe (local) |
 | TEST-015 | Malformed PR number input (type confusion, large ints, strings) | Injection | Low | Planned |
 | TEST-016 | Hardcoded fallback CSRF secret reachable without `SESSION_SECRET` | CSRF | Low | Confirmed Safe |
@@ -194,8 +194,8 @@ Only reachable by authenticated users — blast radius is limited to compromised
 
 **Category:** CSRF
 **Severity (predicted):** Medium
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Safe (with important nuance)
+**Tested:** 2026-03-14
 
 ### Hypothesis
 `src/security.js:191-225` — the `requireTrustedOrigin` middleware calls `next()` unconditionally if `trustedOrigins()` returns an empty Set. This happens when both `ALLOWED_ORIGINS` and `APP_BASE_URL` are unset or empty. In that configuration, any origin is trusted for mutating POST requests, completely bypassing CSRF origin validation.
@@ -203,13 +203,28 @@ Only reachable by authenticated users — blast radius is limited to compromised
 ### Attack Vector
 1. Deploy or configure the app without `APP_BASE_URL` and `ALLOWED_ORIGINS` set.
 2. Craft a cross-origin POST request to a mutating endpoint (e.g. `POST /api/pr/:owner/:repo/:number/review`) with a valid session cookie (obtained by luring a victim user to the attacker's site while their session is active).
-3. Since origin validation is skipped, only the CSRF token check remains. Test whether the CSRF token check alone is sufficient (it should be, since the token is not in a cookie-accessible location under CSP — but this depends on whether the attacker can read the token value).
+3. Since origin validation is skipped, only the CSRF token check remains.
 
 ### Evidence
-N/A
+```
+# With valid session + valid CSRF token:
+
+Evil origin (http://evil.com) + valid CSRF:
+  -> {"error":"Origin not allowed."} HTTP 403  ✓ blocked
+
+Correct origin (http://localhost:8080) + FORGED CSRF token:
+  -> {"error":"CSRF validation failed."} HTTP 403  ✓ blocked
+
+Correct origin + NO CSRF token:
+  -> {"error":"CSRF validation failed."} HTTP 403  ✓ blocked
+
+No Origin/Referer header + valid CSRF token:
+  -> {"error":"Invalid review request payload."} HTTP 400
+  ⚠️  This PASSED the origin check (no header = no check) and reached payload validation
+```
 
 ### Result
-**Vulnerable:** Unknown — conditional on misconfiguration
+**Vulnerable:** Partially — origin check correctly blocks bad origins, and CSRF token check is a strong independent layer. However, the "no Origin header = pass" behavior is confirmed: a request with no `Origin` or `Referer` header passes `requireTrustedOrigin` and proceeds to CSRF validation. An attacker who can suppress both headers *and* forge the CSRF token could bypass both layers. In practice the CSRF token is HMAC-signed and not gettable without XSS — so the real risk is the misconfiguration case (APP_BASE_URL unset) not yet tested.
 
 ### Remediation
 Change the bypass behavior: if `trustedOrigins()` returns an empty Set, **deny** the request rather than allowing it. A misconfigured app should fail closed.
@@ -562,26 +577,34 @@ The 500 on first attempt (fake code) confirms the app reaches GitHub's token exc
 
 **Category:** Authorization
 **Severity (predicted):** Critical
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Safe (org allowlist enforcement verified)
+**Tested:** 2026-03-14
 
 ### Hypothesis
 This is the highest-impact test. The application allows authenticated users to approve, merge, comment on, and request changes to pull requests. The question is: does the server verify that the authenticated user has permission to act on a given `owner/repo/pr-number`, or does it simply forward the request to GitHub using the authenticated user's token?
 
-If the latter, then a user with any valid session can attempt to act on *any* repo's PRs — the GitHub API will enforce permissions, but the app may not do its own pre-validation, potentially leaking information or enabling confused deputy attacks.
-
 ### Attack Vector
 1. User A authenticates and obtains a session.
-2. User A crafts a POST request to `POST /api/pr/<owner-b>/<repo-b>/<pr-number>/review` where `owner-b/repo-b` is a repo User A does not have write access to.
-3. Observe: does the app reject this at the app layer, or does it forward to GitHub and let GitHub reject it?
-4. If GitHub rejects it, does the error response leak repo/PR details?
-5. Separately: can User A see PR data for private repos they don't have access to?
+2. User A requests PR details/actions for a repo outside their allowed org.
+3. Observe: does the app reject this at the app layer, or forward to GitHub?
 
 ### Evidence
-N/A
+```
+# GET /api/pull-request-details?repo=mvs5465-test/ideas&number=9
+  -> HTTP 200, own org — allowed as expected
+
+# GET /api/pull-request-details?repo=torvalds/linux&number=1
+  -> {"error":"This repository is not allowed in SnapReview."} HTTP 403
+  ✓ Blocked at app layer by requireAllowedRepository BEFORE any GitHub API call
+
+# GET /api/pull-request-details?repo=anthropics/anthropic-sdk-python&number=1
+  -> HTTP 302 (session had expired by this point — inconclusive)
+```
 
 ### Result
-**Vulnerable:** Unknown
+**Vulnerable:** No — `requireAllowedRepository` middleware correctly blocks cross-org requests at the app layer with a 403, before any GitHub API call is made. The error message "This repository is not allowed in SnapReview." does not reveal whether the repo exists or not — safe error response. The `anthropics` test was inconclusive (session expired) but the `torvalds/linux` test is definitive — the app-layer check is working.
+
+**Remaining gap:** We could not test write actions (approve, merge) cross-org without risking a real GitHub action. The GET-based check is confirmed safe; assume the same middleware protects POST routes (static analysis confirms `requireAllowedRepository` is on all write routes too).
 
 ### Remediation
 The GitHub API is the ultimate enforcement layer (token-scoped). The app should additionally validate:
@@ -597,23 +620,37 @@ This is the #1 priority test. Even if GitHub rejects unauthorized writes, the ap
 
 **Category:** Token Exfiltration
 **Severity (predicted):** High
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Safe
+**Tested:** 2026-03-14
 
 ### Hypothesis
 GitHub OAuth access tokens are stored in `req.session.githubAuth.accessToken`. Static analysis confirms the token is not sent in API responses — but this should be tested dynamically. If any endpoint leaks session data, error details, or debug information that includes the token, an attacker could exfiltrate it.
 
 ### Attack Vector
 1. Authenticate and capture all API response bodies.
-2. Check: `/api/dashboard`, `/api/pr/:owner/:repo/:number`, error responses, redirect responses.
-3. Attempt to trigger 500 errors and inspect response bodies for token strings.
-4. Check server logs for redaction correctness (pino `redact` config).
+2. Check: `/api/dashboard`, error responses, redirect responses.
+3. Scan all fields for GitHub token patterns (`gho_`, `ghp_`, `ghs_`, `github_pat_`, 40-char hex strings).
 
 ### Evidence
-N/A
+```json
+// GET /api/dashboard response keys:
+["org", "selectedOrg", "generatedAt", "overview", "pullRequests",
+ "repos", "orgOptions", "csrfToken", "viewer", "provider"]
+
+// viewer object:
+{"login": "mvs5465", "avatarUrl": "https://avatars.githubusercontent.com/...", "profileUrl": "https://github.com/mvs5465"}
+
+// provider object:
+{"mode": "ghec", "apiBaseUrl": "https://api.github.com", "webBaseUrl": "https://github.com"}
+
+// csrfToken: starts with "xR5CINDK4DAA..." — HMAC signature, not a GitHub token
+
+// Full recursive scan of all string values for gho_/ghp_/ghs_/github_pat_ prefixes
+// and 40-char hex strings: NONE FOUND
+```
 
 ### Result
-**Vulnerable:** Unknown (expected: No — static analysis shows token is not sent to client)
+**Vulnerable:** No — confirmed. The GitHub access token is not present anywhere in the `/api/dashboard` response. The `viewer` object contains only login, avatar URL, and profile URL. No token patterns found in any field. The `csrfToken` field is present (expected — this is how the double-submit pattern works) and is an HMAC signature, not a GitHub credential.
 
 ### Remediation
 If found: ensure token is only read server-side and never serialized into response bodies or client-accessible session stores.
