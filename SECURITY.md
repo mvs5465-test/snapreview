@@ -36,6 +36,10 @@ The app stores a small amount of security-relevant data server-side.
 Session state:
 - Managed by `express-session` in [src/session.js](/Users/matthewschwartz/projects/github/snapreview/src/session.js).
 - Each authenticated session stores `githubAuth.accessToken`, `githubAuth.viewer`, temporary `oauthState`, and `returnTo`.
+- The user's GitHub access token is stored server-side in the session record, not exposed directly to browser JavaScript, and the browser only receives an `HttpOnly` session identifier cookie.
+- Session cookies are signed and protected with `SESSION_SECRET`, use `SameSite=Lax`, and can be marked `Secure` so they are sent only over HTTPS.
+- The app also redacts access tokens from structured logs in [src/logger.js](/Users/matthewschwartz/projects/github/snapreview/src/logger.js), which reduces accidental token disclosure through telemetry.
+- The remaining realistic attack paths are therefore server-side rather than frontend convenience leaks: compromise of the app process, compromise of the Redis session backend, theft of a valid session cookie, weak TLS or proxy configuration, or an upstream OAuth token theft at the GitHub/account level.
 - The browser cookie stores only the session identifier, not the full session payload.
 
 CSRF state:
