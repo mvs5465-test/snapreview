@@ -128,10 +128,28 @@ The app defends in layers. Each layer is described below with its purpose, how i
 - `rolling: true` — idle timeout renews on activity
 - Session regenerated after successful OAuth login — prevents session fixation
 
+**Local vs. production session behavior (security-relevant differences):**
+
+| Property | Local (no Redis) | Production-like local (Redis) | Production (k8s) |
+|---|---|---|---|
+| Store | In-memory | Redis (`SESSION_STORE=redis`) | Redis (required) |
+| Sessions survive restart | No — all sessions wiped | Yes | Yes |
+| Multi-instance sharing | No | Yes | Yes |
+| `NODE_ENV=production` required | No | No | Yes (blocks in-memory) |
+| `SESSION_COOKIE_SECURE` | Off by default | Off by default | On (TLS assumed) |
+| Preauth testing | Optional — set `PREAUTH_MODE=trusted-header` and pass headers manually | Optional | Enforced if configured |
+
+Security implications of the local/prod gap:
+- In local mode, session tokens do not persist across restarts — session fixation and token theft tests must be run within a single session
+- `SESSION_COOKIE_SECURE=false` locally means cookies are sent over HTTP — test environment does not reflect production cookie behavior; this must be accounted for when running Phase 1 tests
+- In-memory store is single-process only — cannot test multi-replica session sharing or Redis-specific attack paths (TEST-017) locally without running Redis
+- Production-like local setup (`SESSION_STORE=redis`, `REDIS_URL=redis://127.0.0.1:6379`) is the recommended baseline for security testing to match real session behavior: `docker run --name snapreview-redis -p 6379:6379 redis:7`
+
 **Known gaps:**
 - Session fixation protection present (`regenerate()`) but not yet dynamically confirmed (see TEST-010)
-- In-memory session store used in dev — not suitable if dev machine is shared
+- Local dev with in-memory store is not suitable if dev machine is shared — all active sessions are accessible to anyone with process access
 - Redis auth and network exposure not yet validated for Phase 2 deployment (see BACK-002, TEST-017)
+- `SESSION_COOKIE_SECURE` defaults to off locally — Phase 1 security tests are not fully representative of production cookie security posture
 
 ---
 

@@ -14,6 +14,7 @@
   - [High Priority](#high-priority)
   - [Medium Priority](#medium-priority)
   - [Low Priority](#low-priority)
+- [Local vs. Production Security Differences](#local-vs-production-security-differences)
 - [Deployment Phase Summary](#deployment-phase-summary)
 - [What Needs to Be Fixed](#what-needs-to-be-fixed)
 
@@ -176,6 +177,27 @@ If the app is started without the required security secret, CSRF tokens would be
 **TEST-023 — Malformed values in the access control allowlists**
 What happens if someone puts path-traversal sequences, regex characters, or very long strings in the `ALLOWED_GITHUB_USERS` or related environment variables? Static analysis suggests it uses exact string matching (no regex), so it should be safe, but we want to confirm.
 *Status: Not yet tested*
+
+---
+
+## Local vs. Production Security Differences
+
+This matters for how we run tests. The app behaves differently depending on how it's started:
+
+**Local (no Redis, default dev setup):**
+- Sessions live only in memory and disappear on restart — any test that requires a persistent session must complete in one run
+- Cookies are sent over plain HTTP (no HTTPS) — the `Secure` cookie flag is off, which is different from production
+- You can't test Redis-specific attacks (TEST-017) without actually running Redis
+
+**Production-like local (with Redis):**
+- Run `docker run --name snapreview-redis -p 6379:6379 redis:7` and set `SESSION_STORE=redis REDIS_URL=redis://127.0.0.1:6379`
+- Sessions survive restarts, behave like production
+- Recommended baseline for security testing
+
+**What this means for our tests:**
+- Phase 1 tests that depend on cookie security (TEST-010, TEST-013) should be run with Redis for accurate results
+- TEST-017 (Redis exposure) can only be tested with Redis running
+- Preauth tests (TEST-024, TEST-025) should be run with `PREAUTH_MODE=trusted-header` enabled and headers passed manually — leave it disabled for normal dev
 
 ---
 
