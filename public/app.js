@@ -17,6 +17,30 @@
     mergeMethod: action === "merge" ? details.preferredMergeMethod || null : undefined,
     expectedHeadSha: action === "update" ? details.commitId || null : undefined
   });
+  let resolveSelectedKey = (pullRequests, selectedKey) => {
+    if (!pullRequests.length || !selectedKey) {
+      return null;
+    }
+
+    const visibleKeys = new Set(pullRequests.map((pr) => `${pr.repoFullName}#${pr.number}`));
+    if (visibleKeys.has(selectedKey)) {
+      return selectedKey;
+    }
+
+    return `${pullRequests[0].repoFullName}#${pullRequests[0].number}`;
+  };
+  let resolveAuthRecoveryLocation = (response, data = null) => {
+    const loginUrl = typeof data?.loginUrl === "string" ? data.loginUrl : "";
+    if (response?.status === 401 && loginUrl) {
+      return loginUrl;
+    }
+
+    if (response?.redirected && /\/login(?:[/?#]|$)/.test(String(response.url || ""))) {
+      return response.url;
+    }
+
+    return null;
+  };
 
   import("/syntax-highlight.js")
     .then((module) => {
@@ -35,6 +59,19 @@
     })
     .catch(() => {
       // Keep the action workflow functional even if the payload helper fails to load.
+    });
+
+  import("/workflow-recovery.js")
+    .then((module) => {
+      if (typeof module.resolveSelectedKey === "function") {
+        resolveSelectedKey = module.resolveSelectedKey;
+      }
+      if (typeof module.resolveAuthRecoveryLocation === "function") {
+        resolveAuthRecoveryLocation = module.resolveAuthRecoveryLocation;
+      }
+    })
+    .catch(() => {
+      // Keep the workflow usable even if the recovery helper fails to load.
     });
 
   const page = document.body.dataset.page;
@@ -908,14 +945,19 @@
 
   function syncSelectedPullRequest() {
     const pullRequests = filteredPullRequests();
-    if (!pullRequests.length || !state.selectedKey) {
-      state.selectedKey = null;
-      return;
+    state.selectedKey = resolveSelectedKey(pullRequests, state.selectedKey);
+  }
+
+  async function readApiResponse(response) {
+    const contentType = String(response.headers.get("content-type") || "");
+    const data = contentType.includes("application/json") ? await response.json() : null;
+    const loginUrl = resolveAuthRecoveryLocation(response, data);
+    if (loginUrl) {
+      window.location.assign(loginUrl);
+      throw new Error((data && data.error) || "Authentication required.");
     }
 
-    if (!pullRequests.some((pr) => detailsKey(pr.repoFullName, pr.number) === state.selectedKey)) {
-      state.selectedKey = null;
-    }
+    return data;
   }
 
   function renderQueueItem(pr) {
@@ -2179,9 +2221,9 @@
       }
       const suffix = params.size ? `?${params.toString()}` : "";
       const response = await fetch(`/api/dashboard${suffix}`);
-      const data = await response.json();
+      const data = await readApiResponse(response);
       if (!response.ok) {
-        throw new Error(data.error || "Refresh failed.");
+        throw new Error(data?.error || "Refresh failed.");
       }
 
       const existingCsrfToken = state.dashboard.csrfToken || null;
@@ -2216,9 +2258,9 @@
       params.set("fresh", "1");
     }
     const response = await fetch(`/api/pull-request-${segment}?${params.toString()}`);
-    const details = await response.json();
+    const details = await readApiResponse(response);
     if (!response.ok) {
-      throw new Error(details.error || "Failed to load details.");
+      throw new Error(details?.error || "Failed to load details.");
     }
     return details;
   }
@@ -2420,9 +2462,9 @@
         }),
         body: JSON.stringify(buildPullRequestActionPayload(details, action))
       });
-      const result = await response.json();
+      const result = await readApiResponse(response);
       if (!response.ok) {
-        throw new Error(result.error || `Failed to ${action} pull request.`);
+        throw new Error(result?.error || `Failed to ${action} pull request.`);
       }
 
       if (action === "update") {
@@ -2785,9 +2827,9 @@
           }),
           body: JSON.stringify(payload)
         });
-        const result = await response.json();
+        const result = await readApiResponse(response);
         if (!response.ok) {
-          throw new Error(result.error || "Failed to submit inline comment.");
+          throw new Error(result?.error || "Failed to submit inline comment.");
         }
 
         const details = state.detailsCache.get(detailsKey(payload.repo, payload.number));
@@ -2850,9 +2892,9 @@
         })
       });
 
-      const result = await response.json();
+      const result = await readApiResponse(response);
       if (!response.ok) {
-        throw new Error(result.error || "Failed to submit review.");
+        throw new Error(result?.error || "Failed to submit review.");
       }
 
       const details = state.detailsCache.get(detailsKey(repo, number));
@@ -3025,9 +3067,9 @@
           }))
         })
       });
-      const result = await response.json();
+      const result = await readApiResponse(response);
       if (!response.ok) {
-        throw new Error(result.error || "Failed to load advanced filter metadata.");
+        throw new Error(result?.error || "Failed to load advanced filter metadata.");
       }
 
       const metadataByKey = new Map((result.items || []).map((item) => [

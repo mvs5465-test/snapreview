@@ -2,6 +2,7 @@ import session from "express-session";
 import { RedisStore } from "connect-redis";
 import { createClient } from "redis";
 import { logger } from "./logger.js";
+import { buildLoginUrl, resolveReturnToFromRequest } from "./return-to.js";
 
 function parseBoolean(value, fallback = false) {
   if (value == null || value === "") {
@@ -155,6 +156,9 @@ export async function configureSession(app, { authEnabled, authEnv }) {
     }
 
     req.session.destroy(() => {
+      const returnTo = resolveReturnToFromRequest(req);
+      const loginUrl = buildLoginUrl(returnTo);
+
       res.clearCookie(process.env.SESSION_COOKIE_NAME || "snapreview.sid", {
         httpOnly: true,
         sameSite: "lax",
@@ -164,11 +168,14 @@ export async function configureSession(app, { authEnabled, authEnv }) {
       });
 
       if (req.path.startsWith("/api/")) {
-        res.status(401).json({ error: "Session expired." });
+        res.status(401).json({
+          error: "Session expired.",
+          loginUrl
+        });
         return;
       }
 
-      res.redirect("/login");
+      res.redirect(loginUrl);
     });
   });
 
