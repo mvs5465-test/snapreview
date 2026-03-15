@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mutationAuthorizationError, requiredWriteScopes } from "../src/pull-request-auth.js";
+import { logger } from "../src/logger.js";
+import { hasAnyScope, mutationAuthorizationError, requiredWriteScopes } from "../src/pull-request-auth.js";
 
 function baseContext(overrides = {}) {
   return {
@@ -118,5 +119,33 @@ test("known scope mismatches are rejected before write actions", () => {
   assert.deepEqual(error, {
     status: 403,
     message: "Token is missing one of the required scopes: public_repo, repo."
+  });
+});
+
+test("missing token scopes fail closed and emit a warning", () => {
+  const originalWarn = logger.warn;
+  const warnings = [];
+  logger.warn = (...args) => warnings.push(args);
+
+  try {
+    assert.equal(hasAnyScope(baseContext({
+      tokenScopes: undefined
+    }), ["repo"]), false);
+  } finally {
+    logger.warn = originalWarn;
+  }
+
+  assert.equal(warnings.length, 1);
+  assert.match(String(warnings[0][1]), /denying write access/i);
+});
+
+test("write actions are rejected when GitHub omits token scopes", () => {
+  const error = mutationAuthorizationError(baseContext({
+    tokenScopes: undefined
+  }), "merge");
+
+  assert.deepEqual(error, {
+    status: 403,
+    message: "Token is missing one of the required scopes: repo."
   });
 });
