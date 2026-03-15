@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { buildClientSessionState } from "../src/client-state.js";
 import { buildLogger } from "../src/logger.js";
+import { attachCsrfToken } from "../src/security.js";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -115,6 +116,41 @@ test("http responses do not echo configured secrets", async () => {
     assert.equal(csp.includes("'unsafe-inline'"), false);
   } finally {
     await stopChild();
+  }
+});
+
+test("csrf token attachment throws when no csrf or session secret is configured", () => {
+  const originalCsrfSecret = process.env.CSRF_SECRET;
+  const originalSessionSecret = process.env.SESSION_SECRET;
+  delete process.env.CSRF_SECRET;
+  delete process.env.SESSION_SECRET;
+
+  const req = {
+    method: "GET",
+    path: "/login",
+    headers: {}
+  };
+  const res = {
+    append() {}
+  };
+
+  try {
+    assert.throws(
+      () => attachCsrfToken(req, res, () => {}),
+      /CSRF_SECRET or SESSION_SECRET must be set\./
+    );
+  } finally {
+    if (originalCsrfSecret == null) {
+      delete process.env.CSRF_SECRET;
+    } else {
+      process.env.CSRF_SECRET = originalCsrfSecret;
+    }
+
+    if (originalSessionSecret == null) {
+      delete process.env.SESSION_SECRET;
+    } else {
+      process.env.SESSION_SECRET = originalSessionSecret;
+    }
   }
 });
 

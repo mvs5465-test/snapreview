@@ -175,7 +175,7 @@ Most garbage input (letters, null, path traversal, zero) is correctly rejected w
 *Status: Confirmed Vulnerable (partial) — 2026-03-14*
 
 **TEST-016 — CSRF tokens fall back to a known default secret** ✓ SAFE
-The app is running, which proves the required `SESSION_SECRET` is set, which means the hardcoded fallback is unreachable. No action needed at runtime. The code-level fix (make it throw instead of fall back) is still worth doing as future-proofing.
+The app already refused to start without `SESSION_SECRET`, so the hardcoded fallback was not reachable in a running server. The code now throws if neither `CSRF_SECRET` nor `SESSION_SECRET` is set, which removes the known default entirely and adds a regression test for that path.
 *Status: Confirmed Safe — 2026-03-14*
 
 **TEST-023 — Malformed values in the access control allowlists**

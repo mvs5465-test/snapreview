@@ -192,7 +192,7 @@ Security implications of the local/prod gap:
 **Known gaps:**
 - Origin check fails **open** (allows all origins) if both `APP_BASE_URL` and `ALLOWED_ORIGINS` are unset — misconfiguration silently disables this layer (see TEST-003, BACK-003)
 - If both `Origin` and `Referer` headers are absent, `requireTrustedOrigin` passes through — CSRF token check is the remaining defense in that case
-- CSRF secret falls back to a hardcoded known value if `SESSION_SECRET` is unset — startup check normally prevents this but the fallback should be made impossible (see TEST-016, BACK-007... err BACK-013)
+- CSRF secret now throws if neither `CSRF_SECRET` nor `SESSION_SECRET` is set, so this layer no longer relies on the OAuth startup guard for safety (see TEST-016, BACK-013)
 
 ---
 
@@ -333,7 +333,7 @@ Prioritized list of known security action items. Add new items when issues are f
 
 | ID | Item | Status | Ref |
 |---|---|---|---|
-| BACK-013 | Fix CSRF secret fallback to throw instead of using hardcoded string | `todo` (fallback confirmed unreachable at runtime) | TEST-016 |
+| BACK-013 | Fix CSRF secret fallback to throw instead of using hardcoded string | `done` ✓ fixed in code and covered by regression test | TEST-016 |
 | BACK-014 | Add explicit `escapeHtml(label)` to markdown `renderInline` link labels | `todo` | TEST-009 |
 | BACK-015 | Add max-size eviction to `TtlCache` | `todo` | TEST-008 |
 | BACK-016 | Add explicit positive-integer check to PR number validation | `todo` ⚠️ confirmed — negatives/floats/large ints reach GitHub API | TEST-015 |
