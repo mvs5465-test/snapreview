@@ -59,13 +59,12 @@ The app defends in layers. Each layer is described below with its purpose, how i
 - Kubernetes ingress controls external exposure (Phase 2+)
 - TLS termination at ingress layer — cookies and tokens never travel in plaintext over the network
 - `TRUST_PROXY` config aligns Express's view of client IPs with the actual ingress chain
-- No pod `securityContext` yet — container runs as root (see Backlog: BACK-007)
+- Helm chart defaults the pod/container `securityContext` to non-root execution, read-only root filesystem, and dropped Linux capabilities
 
 **Known gaps:**
 - Phase 1 (local Node.js) has no network-layer protection — anyone on the local network can reach it
 - TLS enforcement at ingress is a deployment assumption, not enforced by app code
 - `/metrics`, `/healthz`, `/readyz`, `/livez` are unauthenticated — reachable by anyone who can reach the server (see Backlog: BACK-001, BACK-004)
-- No pod `securityContext` (`runAsNonRoot`, `readOnlyRootFilesystem`, capability drops) in Helm chart (see BACK-021)
 - "Private URL" is not a security control — see TEST-021
 
 ---
@@ -323,7 +322,7 @@ Prioritized list of known security action items. Add new items when issues are f
 | BACK-010 | Confirm OTel tracing initializes correctly after fixing Dockerfile CMD | `todo` | TEST-005 |
 | BACK-011 | Confirm HTTPS enforced at ingress in Phase 2 deployment | `todo` | TEST-018 |
 | BACK-012 | Validate GitHub OAuth client secret injection path in Phase 2 | `todo` | TEST-019 |
-| BACK-021 | Add pod `securityContext` to Helm chart (`runAsNonRoot`, `readOnlyRootFilesystem`, drop capabilities) | `todo` | TEST-004 |
+| BACK-021 | Add pod `securityContext` to Helm chart (`runAsNonRoot`, `readOnlyRootFilesystem`, drop capabilities) | `complete` | TEST-004 |
 
 ---
 
