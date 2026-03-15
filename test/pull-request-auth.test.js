@@ -10,6 +10,7 @@ function baseContext(overrides = {}) {
     draft: false,
     mergeable: true,
     mergeableState: "clean",
+    preferredMergeMethod: "squash",
     viewerPermissions: {
       pull: true,
       canWrite: true,
@@ -85,6 +86,25 @@ test("close still only requires write permission and valid scope", () => {
     mergeable: false,
     mergeableState: "dirty"
   }), "close");
+
+  assert.equal(error, null);
+});
+
+test("update branch requires the pull request to be behind base", () => {
+  const error = mutationAuthorizationError(baseContext({
+    mergeableState: "clean"
+  }), "update");
+
+  assert.deepEqual(error, {
+    status: 409,
+    message: "This pull request is not behind the base branch."
+  });
+});
+
+test("update branch allows writable pull requests that are behind base", () => {
+  const error = mutationAuthorizationError(baseContext({
+    mergeableState: "behind"
+  }), "update");
 
   assert.equal(error, null);
 });

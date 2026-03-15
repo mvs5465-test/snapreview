@@ -13,6 +13,7 @@ import {
   getPullRequestDetails,
   getPullRequestWriteContext,
   mergePullRequest,
+  updatePullRequestBranch,
   submitInlinePullRequestComment,
   submitPullRequestReview
 } from "./github.js";
@@ -406,8 +407,10 @@ function octicon(symbol) {
     approved: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0L2.22 7.28a.75.75 0 1 1 1.06-1.06L7 9.94l5.72-5.72a.75.75 0 0 1 1.06 0Z"></path></svg>`,
     changes: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.75.75 0 1 1 1.06 1.06L9.06 8l3.22 3.22a.75.75 0 1 1-1.06 1.06L8 9.06l-3.22 3.22a.75.75 0 1 1-1.06-1.06L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"></path></svg>`,
     draft: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 1.75A1.75 1.75 0 0 1 4.25 0h7.5A1.75 1.75 0 0 1 13.5 1.75v12.5A1.75 1.75 0 0 1 11.75 16h-7.5A1.75 1.75 0 0 1 2.5 14.25V1.75Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25V1.75a.25.25 0 0 0-.25-.25h-7.5Z"></path><path d="M5.75 4.75a.75.75 0 0 1 .75-.75h3a.75.75 0 0 1 0 1.5h-3a.75.75 0 0 1-.75-.75Zm0 3.5A.75.75 0 0 1 6.5 7.5h3a.75.75 0 0 1 0 1.5h-3a.75.75 0 0 1-.75-.75Zm.75 2.75a.75.75 0 0 0 0 1.5h1.5a.75.75 0 0 0 0-1.5H6.5Z"></path></svg>`,
+    attention: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8.75 3.5a.75.75 0 0 0-1.5 0v4.75a.75.75 0 0 0 1.5 0V3.5Z"></path><path d="M8 10.75a1.125 1.125 0 1 0 0 2.25 1.125 1.125 0 0 0 0-2.25Z"></path></svg>`,
     review: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 2A1.75 1.75 0 0 0 0 3.75v6.5C0 11.216.784 12 1.75 12H4.5v3.25a.75.75 0 0 0 1.238.57L9.8 12h4.45A1.75 1.75 0 0 0 16 10.25v-6.5A1.75 1.75 0 0 0 14.25 2H1.75Zm0 1.5h12.5a.25.25 0 0 1 .25.25v6.5a.25.25 0 0 1-.25.25H9.5a.75.75 0 0 0-.52.21L6 13.44V11.25a.75.75 0 0 0-.75-.75h-3.5a.25.25 0 0 1-.25-.25v-6.5a.25.25 0 0 1 .25-.25Z"></path></svg>`,
-    checks: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0a5.5 5.5 0 0 0-5.236 7.178c.11.354.034.74-.166 1.05L1.13 10.64a1.75 1.75 0 0 0 1.48 2.69h1.741a.75.75 0 0 1 .62.328l1.246 1.869A1.75 1.75 0 0 0 9.136 15h1.364A5.5 5.5 0 0 0 8 0Zm3.28 6.28-3.25 3.25a.75.75 0 0 1-1.06 0L5.22 7.78a.75.75 0 0 1 1.06-1.06L7.5 7.94l2.72-2.72a.75.75 0 0 1 1.06 1.06Z"></path></svg>`
+    checks: `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0a5.5 5.5 0 0 0-5.236 7.178c.11.354.034.74-.166 1.05L1.13 10.64a1.75 1.75 0 0 0 1.48 2.69h1.741a.75.75 0 0 1 .62.328l1.246 1.869A1.75 1.75 0 0 0 9.136 15h1.364A5.5 5.5 0 0 0 8 0Zm3.28 6.28-3.25 3.25a.75.75 0 0 1-1.06 0L5.22 7.78a.75.75 0 0 1 1.06-1.06L7.5 7.94l2.72-2.72a.75.75 0 0 1 1.06 1.06Z"></path></svg>`,
+    dot: `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.5"></circle></svg>`
   };
   return `<span class="octicon" aria-hidden="true">${icons[symbol] || ""}</span>`;
 }
@@ -421,8 +424,10 @@ function badgeIcon(status) {
     case "failing":
       return octicon("changes");
     case "needs review":
+      return octicon("attention");
     case "pending":
-      return octicon("review");
+    case "missing":
+      return octicon("dot");
     case "draft":
       return octicon("draft");
     default:
@@ -532,7 +537,7 @@ function renderPullRequests(data) {
       <section class="queue-strip table-card" data-queue-strip>
         <div class="queue-strip-header">
           <button class="queue-summary-bar" type="button" data-queue-toggle aria-expanded="true">
-            <span class="queue-summary-label">Queue</span>
+            <span class="queue-summary-label" data-queue-mode-label>Expanded</span>
             <span class="queue-summary-chevron" data-queue-chevron aria-hidden="true">▾</span>
           </button>
         </div>
@@ -562,7 +567,7 @@ function renderPullRequests(data) {
                         <h3>Review</h3>
                         <div class="filter-options">
                           ${filterOptionMarkup({ name: "filter-review", value: "approved", label: "Approved", icon: "approved", tone: "passing" })}
-                          ${filterOptionMarkup({ name: "filter-review", value: "needs review", label: "Needs review", icon: "review", tone: "warning" })}
+                          ${filterOptionMarkup({ name: "filter-review", value: "needs review", label: "Needs review", icon: "attention", tone: "warning" })}
                           ${filterOptionMarkup({ name: "filter-review", value: "changes requested", label: "Changes requested", icon: "changes", tone: "failing" })}
                           ${filterOptionMarkup({ name: "filter-review", value: "draft", label: "Draft", icon: "draft", tone: "muted" })}
                         </div>
@@ -571,9 +576,9 @@ function renderPullRequests(data) {
                         <h3>Checks</h3>
                         <div class="filter-options">
                           ${filterOptionMarkup({ name: "filter-checks", value: "passing", label: "Passing", icon: "approved", tone: "passing" })}
-                          ${filterOptionMarkup({ name: "filter-checks", value: "pending", label: "Pending", icon: "review", tone: "warning" })}
+                          ${filterOptionMarkup({ name: "filter-checks", value: "pending", label: "Pending", icon: "dot", tone: "warning" })}
                           ${filterOptionMarkup({ name: "filter-checks", value: "failing", label: "Failing", icon: "changes", tone: "failing" })}
-                          ${filterOptionMarkup({ name: "filter-checks", value: "missing", label: "Missing", icon: "comment", tone: "warning" })}
+                          ${filterOptionMarkup({ name: "filter-checks", value: "missing", label: "Missing", icon: "dot", tone: "warning" })}
                         </div>
                       </section>
                       <section class="filter-section">
@@ -595,6 +600,7 @@ function renderPullRequests(data) {
         </div>
         <div class="queue-strip-body" data-queue-body>
           <div class="pr-queue" data-pr-list></div>
+          <div class="queue-strip-footer" data-queue-footer></div>
         </div>
       </section>
       <section class="review-layout">
@@ -820,6 +826,7 @@ app.get("/api/dashboard", requireAuth, attachCsrfToken, async (req, res) => {
 app.get("/api/pull-request-details", requireAuth, async (req, res) => {
   const repoFullName = req.query.repo;
   const pullNumber = Number(req.query.number);
+  const fresh = req.query.fresh === "1";
 
   if (!repoFullName || !pullNumber) {
     res.status(400).json({ error: "Missing repo or number query parameter." });
@@ -832,7 +839,7 @@ app.get("/api/pull-request-details", requireAuth, async (req, res) => {
 
   try {
     const accessToken = getAccessToken(req);
-    const data = await getPullRequestDetails(org, repoFullName, pullNumber, accessToken);
+    const data = await getPullRequestDetails(org, repoFullName, pullNumber, accessToken, { fresh });
     res.json(data);
   } catch (error) {
     req.log.error({ err: error, repoFullName, pullNumber }, "pull request details failed");
@@ -1049,7 +1056,7 @@ app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requ
 });
 
 app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
-  const { repo, number } = req.body || {};
+  const { repo, number, mergeMethod } = req.body || {};
   const pullNumber = Number(number);
 
   if (!repo || !pullNumber) {
@@ -1081,7 +1088,7 @@ app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTruste
         return;
       }
 
-      const result = await mergePullRequest(String(repo), pullNumber, accessToken);
+      const result = await mergePullRequest(String(repo), pullNumber, accessToken, mergeMethod);
       mergeCompleted = true;
       res.json(result);
     });
@@ -1104,6 +1111,73 @@ app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTruste
 
   if (mergeCompleted) {
     auditLog(req, "pull_request_merge", {
+      repo,
+      pullNumber
+    });
+  }
+});
+
+app.post("/api/pull-request-update-branch", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
+  const { repo, number, expectedHeadSha } = req.body || {};
+  const pullNumber = Number(number);
+
+  if (!repo || !pullNumber) {
+    res.status(400).json({ error: "Invalid update branch request payload." });
+    return;
+  }
+
+  if (!requireAllowedRepository(req, res, String(repo))) {
+    return;
+  }
+
+  let updateCompleted = false;
+  try {
+    await withServerSpan("snapreview.pull_request_update_branch", {
+      "github.repo_full_name": String(repo),
+      "github.pull_number": pullNumber,
+      "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "anonymous"
+    }, async () => {
+      const accessToken = getAccessToken(req);
+      const context = await getPullRequestWriteContext(String(repo), pullNumber, accessToken);
+      const authorizationError = mutationAuthorizationError(context, "update");
+      if (authorizationError) {
+        auditAuthorizationFailure(req, "pull_request_update_branch", {
+          repo,
+          pullNumber,
+          error: authorizationError.message
+        }, context);
+        res.status(authorizationError.status).json({ error: authorizationError.message });
+        return;
+      }
+
+      const result = await updatePullRequestBranch(String(repo), pullNumber, accessToken, expectedHeadSha ? String(expectedHeadSha) : null);
+      updateCompleted = true;
+      res.json({
+        ok: true,
+        ...result
+      });
+    });
+  } catch (error) {
+    const status = error.status === 401 || error.status === 403 || error.status === 409 || error.status === 422 ? error.status : 500;
+    const message = error.status === 401
+      ? "GitHub authentication failed for this branch update."
+      : error.status === 403
+        ? "GitHub denied this branch update."
+        : error.status === 422
+          ? "GitHub could not update this branch in its current state."
+          : error.message;
+    req.log.error({ err: error, repo, pullNumber }, "pull request branch update failed");
+    auditLog(req, "pull_request_update_branch", {
+      repo,
+      pullNumber,
+      error: message
+    }, "failure");
+    res.status(status).json({ error: message });
+    return;
+  }
+
+  if (updateCompleted) {
+    auditLog(req, "pull_request_update_branch", {
       repo,
       pullNumber
     });

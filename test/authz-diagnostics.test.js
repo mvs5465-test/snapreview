@@ -29,6 +29,8 @@ test("authorization diagnostics include only safe permission context", () => {
     draft: false,
     mergeable: true,
     mergeableState: "clean",
+    preferredMergeMethod: null,
+    availableMergeMethods: [],
     viewerPermissions: {
       pull: true,
       triage: false,
