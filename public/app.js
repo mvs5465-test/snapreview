@@ -79,6 +79,7 @@
     dashboard: JSON.parse(initialDataNode.textContent),
     selectedKey: null,
     detailsCache: new Map(),
+    detailRequests: new Map(),
     activeFileByPr: new Map(),
     activeConversationByPr: new Map(),
     activeWorkspaceTabByPr: new Map(),
@@ -107,6 +108,11 @@
       review: new Set(["approved", "needs review", "changes requested", "draft"]),
       checks: new Set(["passing", "pending", "failing", "missing"]),
       sort: "last-activity"
+    },
+    clientPerformance: {
+      loadId: (globalThis.crypto?.randomUUID?.() || `load-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`).replace(/[^a-zA-Z0-9_-]/g, ""),
+      sentMilestones: new Set(),
+      workspaceShellShown: false
     }
   };
 
@@ -123,6 +129,67 @@
       .replaceAll("<", "&lt;")
       .replaceAll(">", "&gt;")
       .replaceAll('"', "&quot;");
+  }
+
+  function reportClientPerformanceMilestone(milestone, durationMs, metadata = null) {
+    if (!milestone || state.clientPerformance.sentMilestones.has(milestone)) {
+      return;
+    }
+    if (!Number.isFinite(durationMs) || durationMs < 0) {
+      return;
+    }
+
+    state.clientPerformance.sentMilestones.add(milestone);
+
+    fetch("/api/client-performance", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(state.dashboard.csrfToken ? { "X-CSRF-Token": state.dashboard.csrfToken } : {})
+      },
+      credentials: "same-origin",
+      body: JSON.stringify({
+        loadId: state.clientPerformance.loadId,
+        milestone,
+        durationMs: Math.round(durationMs),
+        ...(metadata ? { metadata } : {})
+      })
+    }).catch(() => {
+      // Client performance telemetry should never affect the review flow.
+    });
+  }
+
+  function summarizeDetailsPerformance(details) {
+    if (!details) {
+      return null;
+    }
+
+    return {
+      fileCount: Array.isArray(details.files) ? details.files.length : 0,
+      conversationCount: conversationItems(details).length,
+      patchLineCount: Array.isArray(details.files)
+        ? details.files.reduce((total, file) => total + (file.patch ? String(file.patch).split("\n").length : 0), 0)
+        : 0
+    };
+  }
+
+  function reportNavigationPerformanceMilestones() {
+    const navigationEntry = performance.getEntriesByType("navigation")[0];
+    if (navigationEntry) {
+      reportClientPerformanceMilestone("dom_interactive", navigationEntry.domInteractive);
+      reportClientPerformanceMilestone("dom_content_loaded", navigationEntry.domContentLoadedEventEnd);
+      if (navigationEntry.loadEventEnd > 0) {
+        reportClientPerformanceMilestone("window_load", navigationEntry.loadEventEnd);
+        return;
+      }
+    }
+
+    const sendLoadTiming = () => reportClientPerformanceMilestone("window_load", performance.now());
+    if (document.readyState === "complete") {
+      sendLoadTiming();
+      return;
+    }
+    window.addEventListener("load", sendLoadTiming, { once: true });
   }
 
   function safeExternalUrl(value, fallback = "#") {
@@ -624,6 +691,10 @@
     return filtered;
   }
 
+  function firstVisiblePullRequest() {
+    return filteredPullRequests()[0] || null;
+  }
+
   function syncSelectedPullRequest() {
     const pullRequests = filteredPullRequests();
     if (!pullRequests.length || !state.selectedKey) {
@@ -705,6 +776,7 @@
 
   function renderQueue() {
     const pullRequests = filteredPullRequests();
+    const startedAt = performance.now();
 
     if (state.queueMode === "compact") {
       listNode.innerHTML = renderCompactQueue(pullRequests);
@@ -726,6 +798,10 @@
 
     const visiblePullRequests = pullRequests.slice(0, state.queueVisibleCount);
     listNode.innerHTML = visiblePullRequests.map(renderQueueItem).join("");
+    if (visiblePullRequests.length) {
+      reportClientPerformanceMilestone("queue_ready", performance.now());
+      reportClientPerformanceMilestone("queue_render_duration", performance.now() - startedAt);
+    }
 
     if (queueFooterNode) {
       const remaining = pullRequests.length - visiblePullRequests.length;
@@ -804,6 +880,44 @@
       return "";
     }
 
+    function renderHighlightedFence(code, hint = "") {
+      const trimmedHint = String(hint || "").trim().toLowerCase();
+      const firstToken = trimmedHint.split(/\s+/)[0] || "";
+      const normalizedHint = ({
+        js: "snippet.js",
+        jsx: "snippet.jsx",
+        ts: "snippet.ts",
+        tsx: "snippet.tsx",
+        json: "snippet.json",
+        yml: "snippet.yml",
+        yaml: "snippet.yml",
+        sh: "snippet.sh",
+        bash: "snippet.sh",
+        shell: "snippet.sh",
+        zsh: "snippet.zsh",
+        py: "snippet.py",
+        python: "snippet.py",
+        rb: "snippet.rb",
+        ruby: "snippet.rb",
+        go: "snippet.go",
+        rs: "snippet.rs",
+        rust: "snippet.rs",
+        java: "snippet.java",
+        kt: "snippet.kt",
+        kotlin: "snippet.kt",
+        css: "snippet.css",
+        html: "snippet.html",
+        xml: "snippet.xml",
+        svg: "snippet.svg"
+      })[firstToken] || firstToken;
+
+      const html = String(code || "")
+        .split("\n")
+        .map((line) => renderSyntaxHighlightedLine(line, normalizedHint).html)
+        .join("\n");
+      return `<pre class="markdown-code-block"><code>${html}</code></pre>`;
+    }
+
     function renderInline(value) {
       return escapeHtml(value)
         .replace(/`([^`]+)`/g, "<code>$1</code>")
@@ -825,6 +939,7 @@
       }
 
       if (line.startsWith("```")) {
+        const fenceHint = line.slice(3).trim();
         const fence = [];
         index += 1;
         while (index < lines.length && !lines[index].startsWith("```")) {
@@ -834,7 +949,7 @@
         if (index < lines.length) {
           index += 1;
         }
-        blocks.push(`<pre class="markdown-code-block"><code>${escapeHtml(fence.join("\n"))}</code></pre>`);
+        blocks.push(renderHighlightedFence(fence.join("\n"), fenceHint));
         continue;
       }
 
@@ -1042,6 +1157,45 @@
     </div>`;
   }
 
+  function isMarkdownFilename(filename) {
+    return /\.md(?:own)?$/i.test(String(filename || ""));
+  }
+
+  function renderMarkdownDiffText(value) {
+    const line = String(value || "");
+    if (!line) {
+      return " ";
+    }
+
+    const escape = (text) => escapeHtml(text);
+    const renderInlineMarkdown = (text) => {
+      let html = escape(text);
+      html = html.replace(/(`)([^`]+)(`)/g, '<span class="md-code-marker">$1</span><span class="md-code-text">$2</span><span class="md-code-marker">$3</span>');
+      html = html.replace(/(\*\*)(.+?)(\*\*)/g, '<span class="md-strong-marker">$1</span><span class="md-strong-text">$2</span><span class="md-strong-marker">$3</span>');
+      html = html.replace(/(__)(.+?)(__)/g, '<span class="md-strong-marker">$1</span><span class="md-strong-text">$2</span><span class="md-strong-marker">$3</span>');
+      html = html.replace(/(^|[^*])(\*)([^*\n]+)(\*)(?!\*)/g, '$1<span class="md-em-marker">$2</span><span class="md-em-text">$3</span><span class="md-em-marker">$4</span>');
+      html = html.replace(/(^|[^_])(_)([^_\n]+)(_)(?!_)/g, '$1<span class="md-em-marker">$2</span><span class="md-em-text">$3</span><span class="md-em-marker">$4</span>');
+      return html;
+    };
+
+    const headingMatch = line.match(/^(#{1,6})(\s+)(.*)$/);
+    if (headingMatch) {
+      return `<span class="md-heading md-heading-${headingMatch[1].length}"><span class="md-heading-marker">${escape(headingMatch[1])}</span>${escape(headingMatch[2])}<span class="md-heading-text">${renderInlineMarkdown(headingMatch[3])}</span></span>`;
+    }
+
+    const quoteMatch = line.match(/^(>\s?)(.*)$/);
+    if (quoteMatch) {
+      return `<span class="md-quote-marker">${escape(quoteMatch[1])}</span><span class="md-quote-text">${renderInlineMarkdown(quoteMatch[2])}</span>`;
+    }
+
+    const listMatch = line.match(/^(\s*)([-*+])(\s+)(.*)$/);
+    if (listMatch) {
+      return `${escape(listMatch[1])}<span class="md-list-marker">${escape(listMatch[2])}</span>${escape(listMatch[3])}<span class="md-list-text">${renderInlineMarkdown(listMatch[4])}</span>`;
+    }
+
+    return renderInlineMarkdown(line);
+  }
+
   function renderPatch(details, file) {
     if (!file.patch) {
       return '<div class="patch-empty">Binary file or patch preview unavailable.</div>';
@@ -1068,10 +1222,14 @@
       const lineText = line.commentable ? line.text.slice(1) : line.text;
       const syntax = line.commentable ? renderSyntaxHighlightedLine(lineText || " ", file.filename) : null;
       const lineTextHtml = line.commentable
-        ? syntax.html
+        ? (isMarkdownFilename(file.filename)
+          ? renderMarkdownDiffText(lineText || " ")
+          : syntax.html)
         : escapeHtml(lineText || " ");
       const syntaxAttribute = syntax?.language ? ` data-syntax-language="${escapeHtml(syntax.language)}"` : "";
-      const syntaxClass = syntax?.language ? " patch-line-text-syntax" : "";
+      const syntaxClass = isMarkdownFilename(file.filename)
+        ? " patch-line-text-markdown"
+        : (syntax?.language ? " patch-line-text-syntax" : "");
 
       return `<div class="patch-line patch-${line.kind}" data-patch-line>
         <div class="patch-line-gutter">
@@ -1334,10 +1492,12 @@
     const closeConfig = closeButtonConfig(details);
     const actionState = actionStateForPr(details.repoFullName, details.pullNumber);
     const readinessMessage = workspaceReadinessMessage(details, pr, mergeConfig);
+    const reviewState = details.reviewState || pr.reviewState;
+    const checksState = details.checksState || pr.checksState;
     const statusBadges = [
-      renderStateBadge(lifecycleIcon("open", pr.draft)),
-      renderStateBadge(reviewIcon(pr.reviewState)),
-      renderStateBadge(checksIcon(pr.checksState))
+      renderStateBadge(lifecycleIcon(details.state || "open", details.draft)),
+      renderStateBadge(reviewIcon(reviewState)),
+      renderStateBadge(checksIcon(checksState))
     ];
 
     if (details.files[0] && !state.activeFileByPr.has(detailsKey(pr.repoFullName, pr.number))) {
@@ -1435,6 +1595,86 @@
     </div>`;
   }
 
+  function renderWorkspaceLoading(pr) {
+    const statusBadges = [renderStateBadge(lifecycleIcon("open", pr.draft))];
+    if (pr.reviewState) {
+      statusBadges.push(renderStateBadge(reviewIcon(pr.reviewState)));
+    }
+    if (pr.checksState) {
+      statusBadges.push(renderStateBadge(checksIcon(pr.checksState)));
+    }
+
+    return `<div class="workspace-body workspace-loading-body">
+      <div class="workspace-main">
+        <section class="workspace-card workspace-header-card">
+          <div class="workspace-header-top">
+            <div class="workspace-header-copy">
+              <div class="workspace-status-badges workspace-status-badges-inline">
+                ${statusBadges.join("")}
+              </div>
+              <h2>${escapeHtml(pr.title)}</h2>
+              <p class="workspace-header-subline">
+                <strong>${escapeHtml(pr.author)}</strong> opened this in <strong>${escapeHtml(pr.repo)}</strong> and last updated it ${escapeHtml(formatLastActivity(pr.updatedAt, pr.idleDays))}
+              </p>
+              <div class="workspace-description workspace-description-loading" open>
+                <div class="workspace-skeleton-line workspace-skeleton-line-short"></div>
+                <div class="workspace-skeleton-line"></div>
+                <div class="workspace-skeleton-line"></div>
+                <div class="workspace-skeleton-line workspace-skeleton-line-medium"></div>
+              </div>
+            </div>
+            <div class="workspace-header-actions">
+              <div class="workspace-action-stack workspace-action-stack-loading">
+                <div class="workspace-skeleton-button workspace-skeleton-button-primary"></div>
+                <div class="workspace-action-rail workspace-action-rail-secondary">
+                  <div class="workspace-skeleton-button"></div>
+                  <div class="workspace-skeleton-button"></div>
+                </div>
+              </div>
+              <p class="workspace-readiness workspace-readiness-loading">Loading mergeability, files, and review context...</p>
+            </div>
+          </div>
+        </section>
+        <div class="diff-layout">
+          <section class="workspace-card file-nav-card">
+            <div class="workspace-card-header workspace-sidebar-header">
+              <div class="workspace-view-toggle workspace-view-toggle-sidebar" role="tablist" aria-label="Pull request views">
+                <button class="workspace-view-toggle-button active" type="button" role="tab" aria-selected="true" disabled>
+                  <span class="octicon">${iconSvg.code}</span>
+                  <span>Files</span>
+                </button>
+                <button class="workspace-view-toggle-button" type="button" role="tab" aria-selected="false" disabled>
+                  <span class="octicon">${iconSvg.comment}</span>
+                  <span>Activity</span>
+                </button>
+              </div>
+              <h3 class="workspace-sidebar-title">Files changed</h3>
+              <p class="workspace-sidebar-count">Loading preview...</p>
+            </div>
+            <div class="file-nav-list workspace-loading-list">
+              <div class="workspace-loading-card"></div>
+              <div class="workspace-loading-card"></div>
+              <div class="workspace-loading-card"></div>
+            </div>
+          </section>
+          <div class="diff-card-list workspace-loading-diff-list">
+            <section class="workspace-card workspace-loading-diff-card">
+              <div class="workspace-skeleton-line workspace-skeleton-line-short"></div>
+              <div class="workspace-skeleton-line"></div>
+              <div class="workspace-skeleton-line"></div>
+              <div class="workspace-skeleton-line workspace-skeleton-line-medium"></div>
+            </section>
+            <section class="workspace-card workspace-loading-diff-card">
+              <div class="workspace-skeleton-line workspace-skeleton-line-short"></div>
+              <div class="workspace-skeleton-line"></div>
+              <div class="workspace-skeleton-line workspace-skeleton-line-medium"></div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
   function renderWorkspace() {
     const pr = selectedPr();
     if (!pr) {
@@ -1444,14 +1684,24 @@
 
     const details = selectedDetails();
     if (!details) {
-      workspaceNode.innerHTML = `<div class="empty-state workspace-empty">
-        <h2>${escapeHtml(pr.title)}</h2>
-        <p>Loading files and review context…</p>
-      </div>`;
+      workspaceNode.innerHTML = renderWorkspaceLoading(pr);
+      if (!state.clientPerformance.workspaceShellShown) {
+        state.clientPerformance.workspaceShellShown = true;
+        reportClientPerformanceMilestone("first_workspace_shell", performance.now());
+      }
       return;
     }
 
+    const detailSummary = summarizeDetailsPerformance(details);
+    const renderStartedAt = performance.now();
+    reportClientPerformanceMilestone("first_workspace_render_start", renderStartedAt, detailSummary);
     workspaceNode.innerHTML = renderWorkspaceBody(pr, details);
+    const renderCompletedAt = performance.now();
+    reportClientPerformanceMilestone("first_workspace_render_duration", renderCompletedAt - renderStartedAt, detailSummary);
+    reportClientPerformanceMilestone("first_workspace_ready", renderCompletedAt, detailSummary);
+    requestAnimationFrame(() => {
+      reportClientPerformanceMilestone("first_workspace_painted", performance.now(), detailSummary);
+    });
   }
 
   function syncActiveFileNav() {
@@ -1586,25 +1836,7 @@
     renderWorkspace();
 
     try {
-      const response = await fetch(`/api/pull-request-details?repo=${encodeURIComponent(pr.repoFullName)}&number=${pr.number}`);
-      const details = await response.json();
-      if (!response.ok) {
-        throw new Error(details.error || "Failed to load details.");
-      }
-      state.detailsCache.set(key, details);
-      state.dashboard.pullRequests = state.dashboard.pullRequests.map((item) =>
-        detailsKey(item.repoFullName, item.number) === key
-          ? { ...item, ...details }
-          : item
-      );
-      if (!state.activeFileByPr.has(key) && details.files[0]) {
-        state.activeFileByPr.set(key, details.files[0].filename);
-      }
-      const items = conversationItems(details);
-      if (!state.activeConversationByPr.has(key) && items[0]) {
-        state.activeConversationByPr.set(key, items[0].id);
-      }
-      renderAll();
+      await ensurePullRequestDetails(pr.repoFullName, pr.number);
     } catch (error) {
       workspaceNode.innerHTML = `<div class="empty-state workspace-empty"><h2>${escapeHtml(pr.title)}</h2><p>${escapeHtml(error.message)}</p></div>`;
     }
@@ -1626,6 +1858,10 @@
 
     if (state.selectedKey && !state.detailsCache.has(state.selectedKey)) {
       loadSelectedDetails();
+    }
+
+    if (!state.selectedKey) {
+      prewarmFirstPullRequestDetails();
     }
   }
 
@@ -1691,7 +1927,7 @@
     return details;
   }
 
-  function applyPullRequestDetails(details) {
+  function applyPullRequestDetails(details, options = {}) {
     const key = detailsKey(details.repoFullName, details.pullNumber);
     state.detailsCache.set(key, details);
     state.dashboard.pullRequests = state.dashboard.pullRequests.map((item) =>
@@ -1699,7 +1935,59 @@
         ? { ...item, ...details }
         : item
     );
-    renderAll();
+    if (!state.activeFileByPr.has(key) && details.files[0]) {
+      state.activeFileByPr.set(key, details.files[0].filename);
+    }
+    const items = conversationItems(details);
+    if (!state.activeConversationByPr.has(key) && items[0]) {
+      state.activeConversationByPr.set(key, items[0].id);
+    }
+    if (options.render !== false) {
+      renderAll();
+    }
+  }
+
+  async function ensurePullRequestDetails(repoFullName, pullNumber, options = {}) {
+    const key = detailsKey(repoFullName, pullNumber);
+    if (!options.fresh && state.detailsCache.has(key)) {
+      return state.detailsCache.get(key);
+    }
+    if (!options.fresh && state.detailRequests.has(key)) {
+      return state.detailRequests.get(key);
+    }
+
+    const startedAt = performance.now();
+    reportClientPerformanceMilestone("first_pull_request_details_request_started", startedAt);
+    const request = fetchPullRequestDetails(repoFullName, pullNumber, options)
+      .then((details) => {
+        const detailSummary = summarizeDetailsPerformance(details);
+        reportClientPerformanceMilestone("first_pull_request_details_fetch", performance.now() - startedAt, detailSummary);
+        reportClientPerformanceMilestone("first_pull_request_details_loaded", performance.now(), detailSummary);
+        applyPullRequestDetails(details, options);
+        return details;
+      })
+      .finally(() => {
+        if (state.detailRequests.get(key) === request) {
+          state.detailRequests.delete(key);
+        }
+      });
+
+    if (!options.fresh) {
+      state.detailRequests.set(key, request);
+    }
+
+    return request;
+  }
+
+  function prewarmFirstPullRequestDetails() {
+    const pr = firstVisiblePullRequest();
+    if (!pr) {
+      return;
+    }
+
+    ensurePullRequestDetails(pr.repoFullName, pr.number, { render: false }).catch(() => {
+      // Keep the queue interactive even if the silent prewarm fails.
+    });
   }
 
   async function refreshSelectedPullRequestDetails(options = {}) {
@@ -1708,8 +1996,7 @@
       return null;
     }
 
-    const details = await fetchPullRequestDetails(pr.repoFullName, pr.number, options);
-    applyPullRequestDetails(details);
+    const details = await ensurePullRequestDetails(pr.repoFullName, pr.number, { ...options, fresh: true });
     return details;
   }
 
@@ -2439,4 +2726,5 @@
 
   renderOrgFilterOptions(state.dashboard.orgOptions || [], state.filters.orgs);
   renderAll();
+  reportNavigationPerformanceMilestones();
 })();

@@ -157,6 +157,14 @@ export const writeRateLimiter = rateLimit({
   handler: rateLimitHandler
 });
 
+export const telemetryRateLimiter = rateLimit({
+  windowMs: Number(process.env.TELEMETRY_RATE_LIMIT_WINDOW_MS || 60 * 1000),
+  max: Number(process.env.TELEMETRY_RATE_LIMIT_MAX || 240),
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: rateLimitHandler
+});
+
 export function attachCsrfToken(req, res, next) {
   if (!["GET", "HEAD"].includes(req.method)) {
     next();

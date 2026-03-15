@@ -53,6 +53,14 @@ const auditEventsTotal = new client.Counter({
 });
 register.registerMetric(auditEventsTotal);
 
+const clientPerformanceDuration = new client.Histogram({
+  name: "snapreview_client_performance_duration_seconds",
+  help: "Client-reported page milestone timings in seconds.",
+  labelNames: ["milestone"],
+  buckets: [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 60]
+});
+register.registerMetric(clientPerformanceDuration);
+
 function normalizeRoute(req) {
   return req.route?.path || req.baseUrl || req.path || "unmatched";
 }
@@ -83,6 +91,10 @@ export function recordGithubOperation(operation, outcome, durationSeconds) {
 
 export function recordAuditEvent(event, outcome = "success") {
   auditEventsTotal.inc({ event, outcome });
+}
+
+export function recordClientPerformanceMilestone(milestone, durationSeconds) {
+  clientPerformanceDuration.observe({ milestone }, durationSeconds);
 }
 
 export async function renderMetrics() {
