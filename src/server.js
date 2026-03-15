@@ -29,10 +29,10 @@ import {
 import { buildAuthorizationDiagnostics } from "./authz-diagnostics.js";
 import { auditLog, logger, requestLogger } from "./logger.js";
 import { applyClientSessionState } from "./client-state.js";
-import { metricsContentType, metricsMiddleware, renderMetrics } from "./metrics.js";
+import { metricsContentType, metricsMiddleware, recordClientPerformanceMilestone, renderMetrics } from "./metrics.js";
 import { getPreauthConfig, hasPreauthIdentity, isPreauthBypassPath, isPreauthGroupAllowed, readPreauthIdentity } from "./preauth.js";
 import { mutationAuthorizationError } from "./pull-request-auth.js";
-import { attachCsrfToken, helmetMiddleware, loginRateLimiter, requireCsrf, requireTrustedOrigin, writeRateLimiter } from "./security.js";
+import { attachCsrfToken, helmetMiddleware, loginRateLimiter, requireCsrf, requireTrustedOrigin, telemetryRateLimiter, writeRateLimiter } from "./security.js";
 import { configureSession, regenerateSession, saveSession } from "./session.js";
 
 const app = express();
@@ -324,6 +324,28 @@ function requirePreauth(req, res, next) {
   next();
 }
 
+const CLIENT_PERFORMANCE_MILESTONES = new Set([
+  "dom_interactive",
+  "dom_content_loaded",
+  "window_load",
+  "queue_ready",
+  "queue_render_duration",
+  "first_workspace_shell",
+  "first_pull_request_details_request_started",
+  "first_pull_request_details_fetch",
+  "first_pull_request_details_loaded",
+  "first_workspace_render_start",
+  "first_workspace_render_duration",
+  "first_workspace_painted",
+  "first_workspace_ready"
+]);
+
+const CLIENT_PERFORMANCE_METADATA_KEYS = new Set([
+  "fileCount",
+  "conversationCount",
+  "patchLineCount"
+]);
+
 function requireAllowedRepository(req, res, repoFullName) {
   if (isRepositoryAllowed(repoFullName, allowedGithubOrgs, allowedGithubRepositories)) {
     return true;
@@ -374,25 +396,49 @@ function renderLoginPage() {
       <link rel="stylesheet" href="/styles.css" />
     </head>
     <body>
-      <main class="page-shell">
-        <section class="hero">
-          <div>
+      <main class="page-shell auth-page-shell">
+        <section class="auth-hero-shell">
+          <div class="auth-hero-copy">
             <p class="eyebrow">Authentication Required</p>
             <h1 class="hero-brand">${lightningLogo()}<span>Sign in to SnapReview</span></h1>
-            <p class="subtle">Use your ${esc(provider.mode.toUpperCase())} account to view and act on pull requests.</p>
-            ${preauth.enabled ? `<p class="subtle">Upstream workforce authentication is active before GitHub sign-in.</p>` : ""}
-          </div>
-        </section>
-        <section class="table-card auth-card">
-          <div class="section-header">
-            <div>
-              <h2>Continue with GitHub</h2>
-              <p class="subtle">${esc(provider.webBaseUrl || provider.apiBaseUrl)}</p>
+            <p class="auth-hero-lead">Move through pull requests in a focused review flow with queue context, inline discussion, and merge actions that stay close to the diff.</p>
+            <div class="auth-pill-row">
+              <span class="auth-pill">Queue-first review</span>
+              <span class="auth-pill">Inline feedback</span>
+              <span class="auth-pill">Merge with context</span>
+            </div>
+            <div class="auth-feature-grid">
+              <article class="auth-feature-card">
+                <h2>Scan fast</h2>
+                <p class="subtle">Start from the queue, pick the next PR, and keep momentum without bouncing between tabs.</p>
+              </article>
+              <article class="auth-feature-card">
+                <h2>Review in flow</h2>
+                <p class="subtle">Files, activity, comments, and review state all stay in one focused workspace.</p>
+              </article>
+              <article class="auth-feature-card">
+                <h2>Act safely</h2>
+                <p class="subtle">Branch updates, merge modes, and close actions honor live GitHub permissions and repo settings.</p>
+              </article>
             </div>
           </div>
-          <div class="auth-card-body">
-            <a class="toolbar-chip auth-button" href="/auth/login">Sign in with ${esc(provider.mode.toUpperCase())}</a>
-          </div>
+          <section class="table-card auth-card auth-card-primary">
+            <div class="section-header auth-card-header">
+              <div>
+                <p class="eyebrow auth-card-eyebrow">Access</p>
+                <h2>Continue with GitHub</h2>
+                <p class="subtle">${esc(provider.webBaseUrl || provider.apiBaseUrl)}</p>
+              </div>
+              ${preauth.enabled ? '<span class="auth-state-badge">Pre-auth active</span>' : '<span class="auth-state-badge auth-state-badge-neutral">Direct OAuth</span>'}
+            </div>
+            <div class="auth-card-body">
+              <a class="toolbar-chip auth-button" href="/auth/login">Sign in with ${esc(provider.mode.toUpperCase())}</a>
+              <div class="auth-support-copy">
+                <p class="subtle">Use your ${esc(provider.mode.toUpperCase())} account to view and act on pull requests.</p>
+                ${preauth.enabled ? `<p class="subtle">Upstream workforce authentication is active before GitHub sign-in.</p>` : `<p class="subtle">You will be returned to your review queue after authentication.</p>`}
+              </div>
+            </div>
+          </section>
         </section>
       </main>
     </body>
@@ -845,6 +891,57 @@ app.get("/api/pull-request-details", requireAuth, async (req, res) => {
     req.log.error({ err: error, repoFullName, pullNumber }, "pull request details failed");
     res.status(500).json({ error: error.message });
   }
+});
+
+app.post("/api/client-performance", requireAuth, telemetryRateLimiter, requireTrustedOrigin, requireCsrf, (req, res) => {
+  const milestone = String(req.body?.milestone || "").trim();
+  const loadId = String(req.body?.loadId || "").trim();
+  const durationMs = Number(req.body?.durationMs);
+  const rawMetadata = req.body?.metadata && typeof req.body.metadata === "object" && !Array.isArray(req.body.metadata)
+    ? req.body.metadata
+    : {};
+
+  if (!CLIENT_PERFORMANCE_MILESTONES.has(milestone)) {
+    res.status(400).json({ error: "Invalid client performance milestone." });
+    return;
+  }
+
+  if (!/^[a-zA-Z0-9_-]{8,80}$/.test(loadId)) {
+    res.status(400).json({ error: "Invalid client performance load id." });
+    return;
+  }
+
+  if (!Number.isFinite(durationMs) || durationMs < 0 || durationMs > 10 * 60 * 1000) {
+    res.status(400).json({ error: "Invalid client performance duration." });
+    return;
+  }
+
+  const metadata = {};
+  for (const [key, value] of Object.entries(rawMetadata)) {
+    if (!CLIENT_PERFORMANCE_METADATA_KEYS.has(key)) {
+      res.status(400).json({ error: "Invalid client performance metadata key." });
+      return;
+    }
+    const numericValue = Number(value);
+    if (!Number.isFinite(numericValue) || numericValue < 0 || numericValue > 1_000_000) {
+      res.status(400).json({ error: "Invalid client performance metadata value." });
+      return;
+    }
+    metadata[key] = Math.round(numericValue);
+  }
+
+  const roundedDurationMs = Math.round(durationMs);
+  recordClientPerformanceMilestone(milestone, roundedDurationMs / 1000);
+  req.log.info({
+    clientPerformance: true,
+    loadId,
+    milestone,
+    durationMs: roundedDurationMs,
+    metadata,
+    viewer: req.session?.githubAuth?.viewer?.login || null
+  }, "client performance milestone");
+
+  res.status(204).end();
 });
 
 app.post("/api/pull-request-metadata", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
