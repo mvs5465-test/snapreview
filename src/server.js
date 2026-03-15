@@ -595,7 +595,8 @@ function renderPullRequests(data) {
             <div class="toolbar-primary">
               <div class="queue-search-group">
                 <div class="queue-search-row">
-                  <input class="toolbar-input toolbar-search-inline" type="search" placeholder="Search by title, description, repo, author, or branch" data-filter-search />
+                  <label class="sr-only" for="queue-search-input">Search pull requests</label>
+                  <input class="toolbar-input toolbar-search-inline" id="queue-search-input" type="search" placeholder="Search by title, description, repo, author, or branch" data-filter-search />
                   <div class="filter-menu-shell">
                     <button class="toolbar-chip filter-menu-toggle" type="button" data-filter-menu-toggle aria-expanded="false" aria-haspopup="true">
                       Filters

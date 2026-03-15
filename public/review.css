@@ -87,6 +87,18 @@
   width: 100%;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .queue-search-row {
   display: flex;
   align-items: center;
@@ -1108,19 +1120,15 @@
   column-gap: 6px;
   width: 100%;
   text-align: left;
-  border: 0;
-  background: transparent;
   color: inherit;
   padding: 0 7px;
   font-family: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Monaco, Consolas, monospace;
   font-size: 0.79rem;
   line-height: 1.05;
-  cursor: pointer;
-  appearance: none;
 }
 
-.patch-line-code:disabled {
-  cursor: default;
+.patch-line-code.is-commentable {
+  cursor: pointer;
 }
 
 .patch-line-symbol {

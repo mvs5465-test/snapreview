@@ -521,6 +521,18 @@
     return state.activeWorkspaceTabByPr.get(detailsKey(repoFullName, number)) || "files";
   }
 
+  function workspaceTabDomPrefix(repoFullName, number) {
+    return `workspace-${detailsKey(repoFullName, number).replaceAll(/[^a-zA-Z0-9_-]/g, "-")}`;
+  }
+
+  function workspaceTabId(repoFullName, number, tabName) {
+    return `${workspaceTabDomPrefix(repoFullName, number)}-tab-${tabName}`;
+  }
+
+  function workspacePanelId(repoFullName, number, tabName) {
+    return `${workspaceTabDomPrefix(repoFullName, number)}-panel-${tabName}`;
+  }
+
   function actionStateForPr(repoFullName, number) {
     return state.prActionState.get(detailsKey(repoFullName, number)) || {
       inFlight: false,
@@ -1240,10 +1252,10 @@
           <span class="patch-line-number">${line.leftNumber || ""}</span>
           <span class="patch-line-number">${line.rightNumber || ""}</span>
         </div>
-        <button class="patch-line-code" type="button"${line.commentable ? ' data-inline-comment-focus' : " disabled"}>
+        <div class="patch-line-code${line.commentable ? " is-commentable" : ""}"${line.commentable ? ' data-inline-comment-surface="true"' : ""}>
           <span class="patch-line-symbol patch-line-symbol-${line.kind}" aria-hidden="true">${escapeHtml(lineSymbol || " ")}</span>
           <span class="patch-line-text${syntaxClass}"${syntaxAttribute}>${lineTextHtml}</span>
-        </button>
+        </div>
         ${line.commentable ? '<button class="inline-comment-trigger" type="button" data-inline-comment-trigger aria-label="Add inline comment"><span class="octicon">' + iconSvg.comment + '</span></button>' : '<span class="inline-comment-trigger-spacer"></span>'}
         <div class="patch-line-thread">
           ${comments.length ? `<div class="inline-comment-thread">${comments.map(renderInlineComment).join("")}</div>` : ""}
@@ -1450,7 +1462,7 @@
 
     return {
       sidebar: `<div class="file-nav-list workspace-loading-list">${sidebarCards}</div>`,
-      content: `<div class="diff-card-list workspace-loading-diff-list">${contentCards}</div>`
+      content: contentCards
     };
   }
 
@@ -1548,6 +1560,9 @@
     const panelLoading = renderWorkspacePanelLoading(workspaceTab === "conversation" ? "activity" : "files");
     const filesLoading = workspaceTab === "files" && !details.filesLoaded;
     const activityLoading = workspaceTab === "conversation" && !details.activityLoaded;
+    const filesTabId = workspaceTabId(pr.repoFullName, pr.number, "files");
+    const conversationTabId = workspaceTabId(pr.repoFullName, pr.number, "conversation");
+    const activePanelId = workspacePanelId(pr.repoFullName, pr.number, workspaceTab);
 
     return `<div class="workspace-body">
       <div class="workspace-main">
@@ -1601,11 +1616,11 @@
           <section class="workspace-card file-nav-card">
             <div class="workspace-card-header workspace-sidebar-header">
               <div class="workspace-view-toggle workspace-view-toggle-sidebar" role="tablist" aria-label="Pull request views">
-                <button class="workspace-view-toggle-button${workspaceTab === "files" ? " active" : ""}" type="button" role="tab" aria-selected="${workspaceTab === "files" ? "true" : "false"}" data-workspace-tab="files">
+                <button class="workspace-view-toggle-button${workspaceTab === "files" ? " active" : ""}" id="${filesTabId}" type="button" role="tab" aria-selected="${workspaceTab === "files" ? "true" : "false"}" aria-controls="${workspacePanelId(pr.repoFullName, pr.number, "files")}" tabindex="${workspaceTab === "files" ? "0" : "-1"}" data-workspace-tab="files">
                   <span class="octicon">${iconSvg.code}</span>
                   <span>Files</span>
                 </button>
-                <button class="workspace-view-toggle-button${workspaceTab === "conversation" ? " active" : ""}" type="button" role="tab" aria-selected="${workspaceTab === "conversation" ? "true" : "false"}" data-workspace-tab="conversation">
+                <button class="workspace-view-toggle-button${workspaceTab === "conversation" ? " active" : ""}" id="${conversationTabId}" type="button" role="tab" aria-selected="${workspaceTab === "conversation" ? "true" : "false"}" aria-controls="${workspacePanelId(pr.repoFullName, pr.number, "conversation")}" tabindex="${workspaceTab === "conversation" ? "0" : "-1"}" data-workspace-tab="conversation">
                   <span class="octicon">${iconSvg.comment}</span>
                   <span>Activity</span>
                   <span class="workspace-tab-count">${conversationCount}</span>
@@ -1627,8 +1642,10 @@
                 : renderConversationList(conversationItemsList, activeConversationId)}</div>`}
           </section>
           ${filesLoading || activityLoading
-            ? panelLoading.content
-            : `<div class="diff-card-list">
+            ? `<div class="diff-card-list workspace-loading-diff-list" id="${activePanelId}" role="tabpanel" aria-labelledby="${workspaceTab === "files" ? filesTabId : conversationTabId}">
+              ${panelLoading.content}
+            </div>`
+            : `<div class="diff-card-list" id="${activePanelId}" role="tabpanel" aria-labelledby="${workspaceTab === "files" ? filesTabId : conversationTabId}">
               ${workspaceTab === "files"
                 ? (files.length
                   ? renderDiffSections(hydratedDetails)
@@ -1651,6 +1668,9 @@
     if (pr.checksState) {
       statusBadges.push(renderStateBadge(checksIcon(pr.checksState)));
     }
+    const filesTabId = workspaceTabId(pr.repoFullName, pr.number, "files");
+    const conversationTabId = workspaceTabId(pr.repoFullName, pr.number, "conversation");
+    const filesPanelId = workspacePanelId(pr.repoFullName, pr.number, "files");
 
     return `<div class="workspace-body workspace-loading-body">
       <div class="workspace-main">
@@ -1687,11 +1707,11 @@
           <section class="workspace-card file-nav-card">
             <div class="workspace-card-header workspace-sidebar-header">
               <div class="workspace-view-toggle workspace-view-toggle-sidebar" role="tablist" aria-label="Pull request views">
-                <button class="workspace-view-toggle-button active" type="button" role="tab" aria-selected="true" disabled>
+                <button class="workspace-view-toggle-button active" id="${filesTabId}" type="button" role="tab" aria-selected="true" aria-controls="${filesPanelId}" tabindex="0" disabled>
                   <span class="octicon">${iconSvg.code}</span>
                   <span>Files</span>
                 </button>
-                <button class="workspace-view-toggle-button" type="button" role="tab" aria-selected="false" disabled>
+                <button class="workspace-view-toggle-button" id="${conversationTabId}" type="button" role="tab" aria-selected="false" aria-controls="${workspacePanelId(pr.repoFullName, pr.number, "conversation")}" tabindex="-1" disabled>
                   <span class="octicon">${iconSvg.comment}</span>
                   <span>Activity</span>
                 </button>
@@ -1705,7 +1725,7 @@
               <div class="workspace-loading-card"></div>
             </div>
           </section>
-          <div class="diff-card-list workspace-loading-diff-list">
+          <div class="diff-card-list workspace-loading-diff-list" id="${filesPanelId}" role="tabpanel" aria-labelledby="${filesTabId}">
             <section class="workspace-card workspace-loading-diff-card">
               <div class="workspace-skeleton-line workspace-skeleton-line-short"></div>
               <div class="workspace-skeleton-line"></div>
@@ -2107,6 +2127,29 @@
     });
   }
 
+  function focusWorkspaceTab(repoFullName, number, tabName) {
+    const selector = `[data-workspace-tab="${CSS.escape(tabName)}"]`;
+    workspaceNode.querySelector(selector)?.focus();
+  }
+
+  function switchWorkspaceTab(nextTab, options = {}) {
+    const pr = selectedPr();
+    if (!pr) {
+      return;
+    }
+    const key = detailsKey(pr.repoFullName, pr.number);
+    state.activeWorkspaceTabByPr.set(key, nextTab);
+    renderWorkspace();
+    if (options.focusTab) {
+      focusWorkspaceTab(pr.repoFullName, pr.number, nextTab);
+    }
+    if (nextTab === "conversation") {
+      ensurePullRequestActivity(pr.repoFullName, pr.number, { fresh: true }).catch(() => {});
+      return;
+    }
+    ensurePullRequestFiles(pr.repoFullName, pr.number, { render: false }).catch(() => {});
+  }
+
   async function refreshSelectedPullRequestDetails(options = {}) {
     const pr = selectedPr();
     if (!pr) {
@@ -2372,20 +2415,10 @@
       return;
     }
 
-      const workspaceTabButton = event.target.closest("[data-workspace-tab]");
+    const workspaceTabButton = event.target.closest("[data-workspace-tab]");
     if (workspaceTabButton) {
-      const pr = selectedPr();
-      if (!pr) {
-        return;
-      }
       const nextTab = workspaceTabButton.getAttribute("data-workspace-tab");
-      state.activeWorkspaceTabByPr.set(detailsKey(pr.repoFullName, pr.number), nextTab);
-      renderWorkspace();
-      if (nextTab === "conversation") {
-        ensurePullRequestActivity(pr.repoFullName, pr.number, { fresh: true }).catch(() => {});
-      } else {
-        ensurePullRequestFiles(pr.repoFullName, pr.number, { render: false }).catch(() => {});
-      }
+      switchWorkspaceTab(nextTab);
       return;
     }
 
@@ -2457,7 +2490,7 @@
       return;
     }
 
-    const inlineToggle = event.target.closest("[data-inline-comment-trigger], [data-inline-comment-focus]");
+    const inlineToggle = event.target.closest("[data-inline-comment-trigger], [data-inline-comment-surface]");
     if (inlineToggle) {
       const patchLine = inlineToggle.closest("[data-patch-line]");
       const composer = patchLine?.querySelector("[data-inline-comment-composer]");
@@ -2485,6 +2518,45 @@
       if (textarea) {
         textarea.value = "";
       }
+    }
+  });
+
+  workspaceNode.addEventListener("keydown", (event) => {
+    const workspaceTabButton = event.target.closest("[data-workspace-tab]");
+    if (!workspaceTabButton) {
+      return;
+    }
+
+    const tabButtons = [...workspaceNode.querySelectorAll("[data-workspace-tab]")];
+    const currentIndex = tabButtons.indexOf(workspaceTabButton);
+    if (currentIndex === -1) {
+      return;
+    }
+
+    let nextIndex = null;
+    switch (event.key) {
+      case "ArrowLeft":
+      case "ArrowUp":
+        nextIndex = (currentIndex - 1 + tabButtons.length) % tabButtons.length;
+        break;
+      case "ArrowRight":
+      case "ArrowDown":
+        nextIndex = (currentIndex + 1) % tabButtons.length;
+        break;
+      case "Home":
+        nextIndex = 0;
+        break;
+      case "End":
+        nextIndex = tabButtons.length - 1;
+        break;
+      default:
+        return;
+    }
+
+    event.preventDefault();
+    const nextTab = tabButtons[nextIndex]?.getAttribute("data-workspace-tab");
+    if (nextTab) {
+      switchWorkspaceTab(nextTab, { focusTab: true });
     }
   });
 
