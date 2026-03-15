@@ -155,8 +155,8 @@ The Docker container runs as the root user. Easy to fix with one line. Makes oth
 *Status: Confirmed issue (found in code), not yet exploited*
 
 **TEST-005 — Docker is using the wrong startup command**
-The Docker container starts the app in a way that skips the observability/tracing setup. No direct security impact but reduces your ability to detect attacks.
-*Status: Confirmed issue (found in code)*
+This was fixed by updating the Docker container to start through `src/bootstrap.js`, which is the same tracing-aware entrypoint used by the app’s normal start script. We also confirmed that `bootstrap.js` sends OTLP trace exports when an endpoint is configured.
+*Status: Mitigated and runtime-validated — 2026-03-14*
 
 **TEST-006 — Token permission checks can be silently skipped**
 If GitHub doesn't return permission scope headers (which can happen with certain token types), the app's scope check passes automatically. GitHub's API still enforces permissions, but it's a false sense of security at the app layer.

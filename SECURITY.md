@@ -277,7 +277,6 @@ Security implications of the local/prod gap:
 - Preauth identity attached to `req.preauth` for downstream correlation
 
 **Known gaps:**
-- Dockerfile `CMD` skips `bootstrap.js` — OTel tracing not initialized in production container (see TEST-005, BACK-010)
 - No alerting defined on audit events — logs exist but no detection layer on top of them
 - `/metrics` is unauthenticated — monitoring data readable without auth (see TEST-001, BACK-001)
 
@@ -320,9 +319,9 @@ Prioritized list of known security action items. Add new items when issues are f
 | BACK-005 | Validate rate limiter trust proxy config — confirm IP spoofing via `X-Forwarded-For` is not possible in Phase 2 | `todo` (safe locally, retest Phase 2) | TEST-014 |
 | BACK-006 | Fix `hasAnyScope` to fail closed when `X-OAuth-Scopes` header is absent | `todo` | TEST-006 |
 | BACK-007 | Add `USER node` to Dockerfile | `todo` | TEST-004 |
-| BACK-008 | Fix Dockerfile `CMD` to use `bootstrap.js` | `todo` | TEST-005 |
+| BACK-008 | Fix Dockerfile `CMD` to use `bootstrap.js` | `done` | TEST-005 |
 | BACK-009 | Replace `error.stack` in 500 responses with a generic message | `todo` ⚠️ confirmed exploitable — stack traces exposed on malformed JSON body | TEST-002 |
-| BACK-010 | Confirm OTel tracing initializes correctly after fixing Dockerfile CMD | `todo` | TEST-005 |
+| BACK-010 | Confirm OTel tracing initializes correctly after fixing Dockerfile CMD | `done` | TEST-005 |
 | BACK-011 | Confirm HTTPS enforced at ingress in Phase 2 deployment | `todo` | TEST-018 |
 | BACK-012 | Validate GitHub OAuth client secret injection path in Phase 2 | `todo` | TEST-019 |
 | BACK-021 | Add pod `securityContext` to Helm chart (`runAsNonRoot`, `readOnlyRootFilesystem`, drop capabilities) | `todo` | TEST-004 |

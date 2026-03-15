@@ -301,8 +301,8 @@ Related to TEST-005. Both are Dockerfile issues. Neither is exploitable in isola
 
 **Category:** Infrastructure
 **Severity (predicted):** Low
-**Status:** Planned
-**Tested:** not yet
+**Status:** Mitigated
+**Tested:** 2026-03-14
 
 ### Hypothesis
 `Dockerfile` uses `CMD ["node", "src/server.js"]` but `package.json` start script uses `node src/bootstrap.js`. The bootstrap file initializes OpenTelemetry tracing. Skipping it means no distributed traces are emitted from the production container, reducing observability and making it harder to detect attacks in progress.
@@ -312,14 +312,18 @@ Not a direct attack — this is a defense-in-depth / observability gap. An attac
 
 ### Evidence
 ```dockerfile
-CMD ["node", "src/server.js"]   # skips bootstrap.js
+CMD ["node", "src/bootstrap.js"]
 ```
 ```json
 "scripts": { "start": "node src/bootstrap.js" }
 ```
+Runtime validation on 2026-03-14:
+- Started `src/bootstrap.js` locally with `OTEL_EXPORTER_OTLP_ENDPOINT` pointed at a temporary OTLP HTTP listener
+- Hit `/livez`
+- Observed an OTLP `POST /v1/traces` request at the listener
 
 ### Result
-**Vulnerable:** Confirmed (static analysis) — functional bug, not a direct security exploit.
+**Vulnerable:** Previously yes. Now mitigated and runtime-validated — `bootstrap.js` emits OTLP traces when an exporter endpoint is configured, and the Dockerfile now starts the app through that same entrypoint.
 
 ### Remediation
 ```dockerfile
