@@ -1441,9 +1441,8 @@ app.get("/readyz", (req, res) => {
 app.get("/healthz", (req, res) => {
   const ready = readinessHealth();
   res.status(ready.ok ? 200 : 503).json({
-    ...basicHealth(),
-    ready: ready.ok,
-    checks: ready.checks
+    status: ready.ok ? "ok" : "error",
+    version: appVersion
   });
 });
 
