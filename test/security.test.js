@@ -5,9 +5,10 @@ import { PassThrough } from "node:stream";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { appVersion } from "../src/app-meta.js";
 import { buildClientSessionState } from "../src/client-state.js";
 import { buildLogger } from "../src/logger.js";
-import { requireTrustedOrigin } from "../src/security.js";
+import { attachCsrfToken, requireTrustedOrigin } from "../src/security.js";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -168,6 +169,107 @@ test("trusted origin middleware fails closed when no trusted origins are configu
   }
 });
 
+test("csrf token attachment throws when no csrf or session secret is configured", () => {
+  const originalCsrfSecret = process.env.CSRF_SECRET;
+  const originalSessionSecret = process.env.SESSION_SECRET;
+  delete process.env.CSRF_SECRET;
+  delete process.env.SESSION_SECRET;
+
+  const req = {
+    method: "GET",
+    path: "/login",
+    headers: {}
+  };
+  const res = {
+    append() {}
+  };
+
+  try {
+    assert.throws(
+      () => attachCsrfToken(req, res, () => {}),
+      /CSRF_SECRET or SESSION_SECRET must be set\./
+    );
+  } finally {
+    if (originalCsrfSecret == null) {
+      delete process.env.CSRF_SECRET;
+    } else {
+      process.env.CSRF_SECRET = originalCsrfSecret;
+    }
+
+    if (originalSessionSecret == null) {
+      delete process.env.SESSION_SECRET;
+    } else {
+      process.env.SESSION_SECRET = originalSessionSecret;
+    }
+  }
+});
+
+test("/healthz only exposes status and version", async () => {
+  const port = 8392 + Math.floor(Math.random() * 200);
+  const env = {
+    ...process.env,
+    PORT: String(port),
+    GITHUB_ORG: "test",
+    GITHUB_CLIENT_ID: "client-id-for-test",
+    GITHUB_CLIENT_SECRET: "client-secret-for-test",
+    SESSION_SECRET: "session-secret-for-test",
+    ALLOWED_GITHUB_USERS: "alice",
+    APP_BASE_URL: `http://127.0.0.1:${port}`,
+    LOG_LEVEL: "error"
+  };
+
+  const child = spawn(process.execPath, [join(repoRoot, "src/bootstrap.js")], {
+    cwd: repoRoot,
+    env,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  const stopChild = async () => {
+    if (child.exitCode != null) {
+      return;
+    }
+
+    child.kill("SIGTERM");
+    const exited = await Promise.race([
+      once(child, "exit").then(() => true).catch(() => false),
+      new Promise((resolve) => setTimeout(() => resolve(false), 2000))
+    ]);
+    if (!exited && child.exitCode == null) {
+      child.kill("SIGKILL");
+      await once(child, "exit").catch(() => {});
+    }
+  };
+
+  try {
+    await waitForServer(`http://127.0.0.1:${port}/livez`);
+
+    const response = await fetch(`http://127.0.0.1:${port}/healthz`);
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(body, {
+      status: "ok",
+      version: appVersion
+    });
+    for (const field of [
+      "secureCookies",
+      "sessionStoreType",
+      "allowedUsersCount",
+      "allowedRepositoriesConfigured",
+      "preauthIdentityHeader",
+      "preauthEmailHeader",
+      "preauthGroupsHeader",
+      "checks",
+      "timestamp",
+      "service",
+      "uptimeSeconds"
+    ]) {
+      assert.equal(Object.hasOwn(body, field), false);
+    }
+  } finally {
+    await stopChild();
+  }
+});
 async function waitForServer(url, attempts = 30) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {

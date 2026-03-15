@@ -89,7 +89,7 @@ The following security controls were found to be correctly implemented and shoul
 | TEST-003 | Origin check bypass when `APP_BASE_URL` unset | CSRF | Medium | Mitigated |
 | TEST-004 | Dockerfile runs as root | Infrastructure | Medium | Confirmed Vulnerable |
 | TEST-005 | Dockerfile CMD skips `bootstrap.js` | Infrastructure | Low | Confirmed Vulnerable |
-| TEST-006 | Token scope check bypassed on empty `X-OAuth-Scopes` | Authorization | Low | Planned |
+| TEST-006 | Token scope check bypassed on empty `X-OAuth-Scopes` | Authorization | Low | Mitigated |
 | TEST-007 | `/healthz` + `/readyz` leak config without auth | Information Disclosure | Low | Confirmed Vulnerable |
 | TEST-008 | `TtlCache` unbounded — cache exhaustion | Availability | Low | Planned |
 | TEST-009 | Markdown label escaping relies on ordering, not explicit escape | XSS | Low | Planned |
@@ -117,11 +117,11 @@ The following security controls were found to be correctly implemented and shoul
 
 **Category:** Information Disclosure
 **Severity (predicted):** Medium
-**Status:** Confirmed Vulnerable
+**Status:** Mitigated when `METRICS_TOKEN` is configured; default remains open
 **Tested:** 2026-03-14
 
 ### Hypothesis
-The Prometheus `/metrics` endpoint at `src/server.js:1041` has no `requireAuth` middleware. An unauthenticated attacker can retrieve operational metrics including request rates, GitHub API operation counts, audit event counts, cache hit/miss ratios, and application version — useful for reconnaissance.
+The Prometheus `/metrics` endpoint is intentionally open by default for backward compatibility. When `METRICS_TOKEN` is unset, an unauthenticated attacker can retrieve operational metrics including request rates, GitHub API operation counts, audit event counts, cache hit/miss ratios, and application version — useful for reconnaissance.
 
 ### Attack Vector
 1. Without any session cookie, send `GET /metrics` to the application.
@@ -144,10 +144,10 @@ curl -s http://localhost:8080/metrics
 ```
 
 ### Result
-**Vulnerable:** Yes — full Prometheus metrics payload returned with no authentication. Reveals process memory, CPU usage, uptime, event loop health, and Node.js internals. Useful for fingerprinting the runtime and detecting low-traffic windows.
+**Conditionally vulnerable:** Yes when `METRICS_TOKEN` is unset. With `METRICS_TOKEN` configured, requests without `Authorization: Bearer <token>` now receive HTTP 401. The default remains open unless deployments opt in.
 
 ### Remediation
-Add `requireAuth` middleware to the `/metrics` route, or restrict it to an internal network path / separate port. If Prometheus scraping is needed, use a network policy to allow only the scraper IP rather than adding auth overhead.
+Configure `METRICS_TOKEN` and require Prometheus scrapers to send `Authorization: Bearer <token>`, or restrict `/metrics` to an internal network path / separate port. Network policy is still a valid defense-in-depth layer.
 
 ### Notes
 Related to TEST-007 (health endpoints). Both are unauthenticated information disclosure endpoints. For internal k8s deployments the risk is lower if the service is not exposed externally, but should be validated.
@@ -256,8 +256,8 @@ The production Helm chart populates `APP_BASE_URL`, so the main risk was misconf
 
 **Category:** Infrastructure
 **Severity (predicted):** Medium
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Vulnerable
+**Tested:** 2026-03-14
 
 ### Hypothesis
 The `Dockerfile` has no `USER` directive. The Node.js process runs as root (uid 0) inside the container. If the application is compromised via any vulnerability, the attacker has root access within the container, making container escape or lateral movement easier.
@@ -294,8 +294,8 @@ Related to TEST-005. Both are Dockerfile issues. Neither is exploitable in isola
 
 **Category:** Infrastructure
 **Severity (predicted):** Low
-**Status:** Planned
-**Tested:** not yet
+**Status:** Mitigated
+**Tested:** 2026-03-14
 
 ### Hypothesis
 `Dockerfile` uses `CMD ["node", "src/server.js"]` but `package.json` start script uses `node src/bootstrap.js`. The bootstrap file initializes OpenTelemetry tracing. Skipping it means no distributed traces are emitted from the production container, reducing observability and making it harder to detect attacks in progress.
@@ -305,14 +305,18 @@ Not a direct attack — this is a defense-in-depth / observability gap. An attac
 
 ### Evidence
 ```dockerfile
-CMD ["node", "src/server.js"]   # skips bootstrap.js
+CMD ["node", "src/bootstrap.js"]
 ```
 ```json
 "scripts": { "start": "node src/bootstrap.js" }
 ```
+Runtime validation on 2026-03-14:
+- Started `src/bootstrap.js` locally with `OTEL_EXPORTER_OTLP_ENDPOINT` pointed at a temporary OTLP HTTP listener
+- Hit `/livez`
+- Observed an OTLP `POST /v1/traces` request at the listener
 
 ### Result
-**Vulnerable:** Confirmed (static analysis) — functional bug, not a direct security exploit.
+**Vulnerable:** Previously yes. Now mitigated and runtime-validated — `bootstrap.js` emits OTLP traces when an exporter endpoint is configured, and the Dockerfile now starts the app through that same entrypoint.
 
 ### Remediation
 ```dockerfile
@@ -341,10 +345,15 @@ Low direct security impact but reduces attacker visibility. Fix alongside TEST-0
 4. The write will succeed or fail at the GitHub API level — but the app-level scope guard provides no protection.
 
 ### Evidence
-N/A
+```txt
+node --test test/pull-request-auth.test.js
+ok ... missing token scopes fail closed and emit a warning
+ok ... write actions are rejected when GitHub omits token scopes
+```
 
 ### Result
-**Vulnerable:** Unknown — depends on token type used
+**Vulnerable:** No
+`hasAnyScope()` now treats missing or empty token scope data as "no scopes", logs a warning, and denies the write before any GitHub mutation is attempted.
 
 ### Remediation
 Change `hasAnyScope` to fail closed when scopes are unknown:
@@ -357,7 +366,7 @@ function hasAnyScope(tokenScopes, required) {
 Add a user-facing warning if scopes cannot be determined.
 
 ### Notes
-The actual GitHub API call will still enforce permissions — the app-level check is a defense-in-depth layer. Failing closed here avoids a false sense of security.
+The actual GitHub API call still enforces permissions, but the app-level guard now matches the intended deny-by-default posture instead of failing open when GitHub omits the header.
 
 ---
 
@@ -423,8 +432,8 @@ Related to TEST-001. Both are recon endpoints.
 
 **Category:** Availability
 **Severity (predicted):** Low
-**Status:** Planned
-**Tested:** not yet
+**Status:** Mitigated
+**Tested:** 2026-03-14
 
 ### Hypothesis
 `src/cache.js` — `TtlCache` uses TTL-based expiry but has no maximum entry count. An authenticated attacker with many valid sessions querying many distinct repo/PR combinations could grow the cache unboundedly until TTL expiry, consuming Node.js heap memory.
@@ -436,19 +445,15 @@ Related to TEST-001. Both are recon endpoints.
 4. With a 2-minute TTL window, a script hitting ~1000 unique combos/minute would accumulate ~2000 cache entries. Measure heap growth.
 
 ### Evidence
-N/A
+- `src/cache.js` now enforces `maxSize` with LRU eviction and prunes expired entries before applying the cap.
+- `src/github.js` wires `CACHE_MAX_SIZE` with a default of `1000` entries for the shared GitHub-response cache.
+- `test/cache.test.js` covers both least-recently-used eviction and the expired-entry fast path.
 
 ### Result
-**Vulnerable:** Unknown
+**Vulnerable:** No — bounded by `CACHE_MAX_SIZE`
 
 ### Remediation
-Add a max-size eviction policy (LRU or simple count cap):
-```js
-constructor({ ttlMs, maxSize = 1000 }) {
-  this.maxSize = maxSize;
-  // evict oldest on insert when over limit
-}
-```
+Done. `TtlCache` now applies an LRU max-entry cap with a configurable `CACHE_MAX_SIZE` limit.
 
 ### Notes
 Requires an authenticated user — not exploitable without a valid session. Real-world risk is low unless many legitimate users are active simultaneously.
@@ -732,7 +737,7 @@ BACK-005 tracks the Phase 2 follow-up. The `TRUST_PROXY: "true"` value in chart/
 **Tested:** 2026-03-14
 
 ### Hypothesis
-PR numbers are extracted from URL params and used in GitHub API calls. Static analysis shows `Number()` coercion and `Number.isFinite()` validation. Testing should confirm this handles edge cases: strings, floats, negative numbers, very large integers, null bytes, and path traversal sequences.
+PR numbers are extracted from URL params and used in GitHub API calls. Validation now coerces with `Number()` and accepts only positive safe integers via `Number.isInteger(n) && n > 0 && n <= Number.MAX_SAFE_INTEGER`. Testing should confirm this handles edge cases: strings, floats, negative numbers, very large integers, null bytes, and path traversal sequences.
 
 ### Attack Vector
 Try the following as PR number values in API requests:
@@ -754,18 +759,14 @@ number='null'            -> HTTP 400 {"error":"Missing repo or number query para
 number='%00'             -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
 number='1; DROP TABLE--' -> HTTP 000 (curl error — special chars break URL)              ✓
 
-number='-1'              -> HTTP 500 {"error":"Not Found - https://docs.github.com/..."}  ⚠️
-number='1.5'             -> HTTP 500 {"error":"Not Found - https://docs.github.com/..."}  ⚠️
-number='99999999999999'  -> HTTP 500 {"error":"Not Found - https://docs.github.com/..."}  ⚠️
+number='-1'              -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
+number='1.5'             -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
+number='99999999999999'  -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
+number='9007199254740992' -> HTTP 400 {"error":"Missing repo or number query parameter."} ✓
 ```
 
 ### Result
-**Vulnerable:** Partially — `Number.isFinite()` passes `-1`, `1.5`, and very large integers since they are all finite numbers. These reach the GitHub API which returns a 404, surfaced as a 500 to the client. No injection is possible (GitHub validates the number server-side), but the behavior is:
-1. Negative numbers and floats make unnecessary GitHub API calls
-2. 500 responses leak GitHub's error message including a docs URL
-3. Very large integers could be used to probe for PR existence (GitHub 404 = doesn't exist)
-
-The real fix is `Number.isInteger(n) && n > 0` rather than `Number.isFinite(n)`.
+**Safe after fix:** Positive safe integer validation now rejects negative numbers, floats, zero, and oversized integers before any GitHub API call is made.
 
 ### Remediation
 Change validation from:
@@ -774,11 +775,11 @@ if (!Number.isFinite(prNum)) { ... }
 ```
 to:
 ```js
-if (!Number.isInteger(prNum) || prNum <= 0) { ... }
+if (!Number.isInteger(prNum) || prNum <= 0 || prNum > Number.MAX_SAFE_INTEGER) { ... }
 ```
 
 ### Notes
-BACK-016 tracks this fix. No actual injection or data access beyond what the user's token permits — purely a validation tightening issue.
+BACK-016 is fixed by positive safe integer validation plus unit coverage in `test/pull-number.test.js`.
 
 ---
 
@@ -806,7 +807,7 @@ BACK-016 tracks this fix. No actual injection or data access beyond what the use
 ```
 
 ### Result
-**Vulnerable:** No — app is running, which proves `SESSION_SECRET` is set, which means the hardcoded fallback `"snapreview-dev-csrf-secret"` is unreachable. This is a latent/theoretical risk only if the startup guard is ever removed.
+**Vulnerable:** No — runtime exposure was already blocked by the OAuth startup guard, and the code now throws if neither `CSRF_SECRET` nor `SESSION_SECRET` is set. The known-string fallback has been removed.
 
 ### Remediation
 Replace the hardcoded fallback with a throw:
@@ -819,7 +820,7 @@ function csrfSecret() {
 ```
 
 ### Notes
-Defense-in-depth fix. The real guard is the `SESSION_SECRET` startup check, but this makes the CSRF layer independently safe.
+Defense-in-depth fix landed. The real guard remains the `SESSION_SECRET` startup check, but the CSRF layer now also fails closed on its own and has a regression test covering the missing-secret path.
 
 ---
 
@@ -1088,15 +1089,15 @@ Related to TEST-025. The real defense is ensuring only the trusted proxy can set
 
 **Category:** Authentication
 **Severity (predicted):** High
-**Status:** Planned
-**Tested:** not yet
+**Status:** Mitigated
+**Tested:** 2026-03-14 (code + unit test)
 
 ### Hypothesis
-The entire preauth layer (Layer 2) is only as strong as the network boundary around the app. If the app is directly reachable without going through the oauth2-proxy/ingress, an attacker can forge `x-auth-request-user: alice` and `x-auth-request-groups: platform-admins` and pass both preauth gates. There is no signature or cryptographic proof that the header came from a trusted proxy.
+The entire preauth layer (Layer 2) is only as strong as the network boundary around the app unless the app also verifies proof that the headers came from the trusted proxy. A direct request that only forges `x-auth-request-user` and `x-auth-request-groups` should now fail because trusted-header mode also requires a matching shared-secret header value.
 
 ### Attack Vector
 1. Identify if the app has any directly-reachable endpoint outside the ingress (NodePort, LoadBalancer, direct pod IP via VPN, etc.).
-2. Send a request directly to the app with forged preauth headers:
+2. Send a request directly to the app with forged preauth headers but no proxy shared-secret header:
    ```
    GET / HTTP/1.1
    Host: <app-host>
@@ -1107,16 +1108,19 @@ The entire preauth layer (Layer 2) is only as strong as the network boundary aro
 4. GitHub OAuth still requires completing the full OAuth flow as a real GitHub user — so preauth forgery alone doesn't grant full access, but it bypasses Layer 2 entirely.
 
 ### Evidence
-N/A
+- `src/preauth.js` now requires `INGRESS_SHARED_SECRET` when `PREAUTH_MODE=trusted-header` and validates it with `timingSafeEqual`
+- `src/server.js` denies preauth before identity/group checks when the shared-secret header is missing or wrong
+- `test/preauth.test.js` covers startup enforcement and shared-secret validation behavior
+- `chart/templates/deployment.yaml` wires `INGRESS_SHARED_SECRET` from the configured Kubernetes Secret when trusted-header mode is enabled
 
 ### Result
-**Vulnerable:** Unknown — depends on network topology
+**Vulnerable:** No — not from header forgery alone once the shared secret is configured. Phase 2/3 still need deployment validation for Service/network policy topology.
 
 ### Remediation
-In Phase 2/3: ensure the app's Kubernetes Service is `ClusterIP` only (not exposed externally). Use a NetworkPolicy to allow inbound traffic only from the ingress controller pod. In Phase 3: ensure the VPN endpoint routes through the proxy before reaching the app. Consider adding an `INGRESS_SHARED_SECRET` header that the proxy sets and the app validates — cryptographic proof the request came from the trusted proxy.
+Implemented repo-side mitigation: require an `INGRESS_SHARED_SECRET` value in trusted-header mode and verify the matching proxy header before accepting preauth identity/group headers. In Phase 2/3, still ensure the app's Kubernetes Service is `ClusterIP` only, use a NetworkPolicy to allow inbound traffic only from the ingress controller pod, and ensure the VPN/private endpoint still routes through the proxy.
 
 ### Notes
-This is the most critical preauth test. Even if everything else is correct, direct app reachability nullifies Layer 2. Phase 2+ test.
+This closes the application-layer gap, but not the deployment-layer work. If the shared secret is leaked or broadly reachable inside the cluster, Layer 2 weakens again. Phase 2+ still needs an environment-level retest.
 
 ---
 

@@ -95,16 +95,16 @@ The app restricts who can log in to specific GitHub usernames. Can this be bypas
 *Status: Not yet tested*
 
 **TEST-025 — Forging the pre-authentication headers to bypass the workforce gate**
-The new pre-auth feature relies on headers set by a trusted proxy (like oauth2-proxy). If someone can send requests directly to the app without going through that proxy, they can forge those headers and bypass the workforce identity check entirely. Whether this is possible depends on how the network is set up. *(Phase 2+ test)*
-*Status: Not yet tested*
+The new pre-auth feature relies on headers set by a trusted proxy (like oauth2-proxy). The app now also requires a separate shared-secret header before it trusts those identity headers, so forged user/group headers alone no longer bypass the workforce gate. We still need a Phase 2/3 deployment retest to make sure the service exposure and network policy are tight in the real cluster.
+*Status: Mitigated in code — 2026-03-14; Phase 2/3 deployment retest still needed*
 
 ---
 
 ### Medium Priority
 
-**TEST-001 — Anyone can read the app's internal stats** ✗ VULNERABLE
-Confirmed. A single unauthenticated request returns the full metrics page — process memory, CPU usage, restart times, event loop stats. An attacker can use this to profile the server. Fix: add authentication or restrict to internal network only.
-*Status: Confirmed Vulnerable — 2026-03-14*
+**TEST-001 — Anyone can read the app's internal stats** ⚠ CONDITIONALLY EXPOSED
+The app now supports a `METRICS_TOKEN` bearer token on `/metrics`, so deployments can lock the endpoint down without changing the scrape path. The default is still open for compatibility, so the risk remains until the deployment actually sets the token or isolates the endpoint.
+*Status: Mitigated when configured — 2026-03-14*
 
 **TEST-002 — Error messages are too detailed** ✗ VULNERABLE
 Confirmed. Sending a request with a malformed JSON body returns a full Node.js stack trace in the response — including your absolute home directory path (`/Users/matthewschwartz/projects/github/snapreview/`), exact node_modules paths, and line numbers that fingerprint the exact library versions in use. Only reachable with a valid logged-in session, but still leaks meaningful internals. Fix: replace with a generic "bad request" message.
@@ -155,27 +155,27 @@ The Docker container runs as the root user. Easy to fix with one line. Makes oth
 *Status: Confirmed issue (found in code), not yet exploited*
 
 **TEST-005 — Docker is using the wrong startup command**
-The Docker container starts the app in a way that skips the observability/tracing setup. No direct security impact but reduces your ability to detect attacks.
-*Status: Confirmed issue (found in code)*
+This was fixed by updating the Docker container to start through `src/bootstrap.js`, which is the same tracing-aware entrypoint used by the app’s normal start script. We also confirmed that `bootstrap.js` sends OTLP trace exports when an endpoint is configured.
+*Status: Mitigated and runtime-validated — 2026-03-14*
 
 **TEST-006 — Token permission checks can be silently skipped**
-If GitHub doesn't return permission scope headers (which can happen with certain token types), the app's scope check passes automatically. GitHub's API still enforces permissions, but it's a false sense of security at the app layer.
-*Status: Not yet tested*
+This is fixed. If GitHub does not return the scope header, SnapReview now treats the token as having no write scopes, logs a warning, and rejects the action instead of letting the app-side check pass.
+*Status: Mitigated — 2026-03-14*
 
-**TEST-008 — Memory could fill up with enough requests**
-The app caches data in memory with no size limit. A logged-in user hitting many different PRs could slowly fill server memory. Low risk in practice.
-*Status: Not yet tested*
+**TEST-008 — Memory could fill up with enough requests** ✓ FIXED
+The app cache now has a size limit, so old entries get evicted instead of letting memory grow without bound. There are unit tests covering both eviction order and expired-entry cleanup.
+*Status: Fixed — 2026-03-14*
 
 **TEST-009 — A future developer could accidentally introduce XSS**
 The code that renders PR body text is safe right now, but only because of a non-obvious ordering. A future refactor could accidentally break it.
 *Status: Not yet tested — currently safe*
 
-**TEST-015 — What happens with weird pull request numbers?** ✗ PARTIAL VULNERABILITY
-Most garbage input (letters, null, path traversal, zero) is correctly rejected with a 400. But negative numbers (`-1`), floats (`1.5`), and very large integers (`99999999999999`) all pass the app's validation and get sent to the GitHub API, which returns a 404 that comes back as a 500 error. No actual injection is possible since GitHub validates server-side, but it's unnecessary API traffic and a 500 that leaks GitHub's error URL. The fix is a two-line validation change.
-*Status: Confirmed Vulnerable (partial) — 2026-03-14*
+**TEST-015 — What happens with weird pull request numbers?** ✓ FIXED
+We now reject pull request numbers unless they are positive safe integers. That means negative numbers, floats, zero, and oversized integers are stopped locally with a 400 instead of being forwarded to GitHub.
+*Status: Fixed locally with unit coverage — 2026-03-14*
 
 **TEST-016 — CSRF tokens fall back to a known default secret** ✓ SAFE
-The app is running, which proves the required `SESSION_SECRET` is set, which means the hardcoded fallback is unreachable. No action needed at runtime. The code-level fix (make it throw instead of fall back) is still worth doing as future-proofing.
+The app already refused to start without `SESSION_SECRET`, so the hardcoded fallback was not reachable in a running server. The code now throws if neither `CSRF_SECRET` nor `SESSION_SECRET` is set, which removes the known default entirely and adds a regression test for that path.
 *Status: Confirmed Safe — 2026-03-14*
 
 **TEST-023 — Malformed values in the access control allowlists**
