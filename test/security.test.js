@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { buildClientSessionState } from "../src/client-state.js";
 import { buildLogger } from "../src/logger.js";
+import { appVersion } from "../src/app-meta.js";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -113,6 +114,73 @@ test("http responses do not echo configured secrets", async () => {
     }
     assert.equal(csp.includes("script-src 'self'"), true);
     assert.equal(csp.includes("'unsafe-inline'"), false);
+  } finally {
+    await stopChild();
+  }
+});
+
+test("/healthz only exposes status and version", async () => {
+  const port = 8392 + Math.floor(Math.random() * 200);
+  const env = {
+    ...process.env,
+    PORT: String(port),
+    GITHUB_ORG: "test",
+    GITHUB_CLIENT_ID: "client-id-for-test",
+    GITHUB_CLIENT_SECRET: "client-secret-for-test",
+    SESSION_SECRET: "session-secret-for-test",
+    ALLOWED_GITHUB_USERS: "alice",
+    APP_BASE_URL: `http://127.0.0.1:${port}`,
+    LOG_LEVEL: "error"
+  };
+
+  const child = spawn(process.execPath, [join(repoRoot, "src/bootstrap.js")], {
+    cwd: repoRoot,
+    env,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  const stopChild = async () => {
+    if (child.exitCode != null) {
+      return;
+    }
+
+    child.kill("SIGTERM");
+    const exited = await Promise.race([
+      once(child, "exit").then(() => true).catch(() => false),
+      new Promise((resolve) => setTimeout(() => resolve(false), 2000))
+    ]);
+    if (!exited && child.exitCode == null) {
+      child.kill("SIGKILL");
+      await once(child, "exit").catch(() => {});
+    }
+  };
+
+  try {
+    await waitForServer(`http://127.0.0.1:${port}/livez`);
+
+    const response = await fetch(`http://127.0.0.1:${port}/healthz`);
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(body, {
+      status: "ok",
+      version: appVersion
+    });
+    for (const field of [
+      "secureCookies",
+      "sessionStoreType",
+      "allowedUsersCount",
+      "allowedRepositoriesConfigured",
+      "preauthIdentityHeader",
+      "preauthEmailHeader",
+      "preauthGroupsHeader",
+      "checks",
+      "timestamp",
+      "service",
+      "uptimeSeconds"
+    ]) {
+      assert.equal(Object.hasOwn(body, field), false);
+    }
   } finally {
     await stopChild();
   }
