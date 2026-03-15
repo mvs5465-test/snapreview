@@ -114,6 +114,10 @@ function trustedOrigins() {
   ]);
 }
 
+function denyTrustedOrigin(res, message = "Origin validation is not configured.") {
+  res.status(403).json({ error: message });
+}
+
 function rateLimitHandler(req, res) {
   const payload = { error: "Rate limit exceeded." };
   if (req.path.startsWith("/api/")) {
@@ -204,7 +208,7 @@ export function attachCsrfToken(req, res, next) {
 export function requireTrustedOrigin(req, res, next) {
   const allowedOrigins = trustedOrigins();
   if (!allowedOrigins.size) {
-    res.status(403).json({ error: "Server misconfiguration: no trusted origins defined." });
+    denyTrustedOrigin(res);
     return;
   }
 
@@ -235,7 +239,7 @@ export function requireTrustedOrigin(req, res, next) {
     return;
   }
 
-  next();
+  denyTrustedOrigin(res, "Origin or referer header is required.");
 }
 
 export function requireCsrf(req, res, next) {
