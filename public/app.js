@@ -137,6 +137,7 @@
   const MIN_REFRESH_SECONDS = 30;
   let refreshTimer = null;
   let refreshTelemetryTimer = null;
+  let workspaceDialogReturnSelector = null;
 
   function escapeHtml(value) {
     return String(value)
@@ -144,6 +145,197 @@
       .replaceAll("<", "&lt;")
       .replaceAll(">", "&gt;")
       .replaceAll('"', "&quot;");
+  }
+
+  function focusableElements(container) {
+    if (!container) {
+      return [];
+    }
+
+    return [...container.querySelectorAll([
+      "a[href]",
+      "button:not([disabled])",
+      "input:not([disabled])",
+      "select:not([disabled])",
+      "textarea:not([disabled])",
+      "[tabindex]:not([tabindex='-1'])"
+    ].join(","))].filter((node) => !node.hidden && node.getAttribute("aria-hidden") !== "true");
+  }
+
+  function focusFirstElement(container) {
+    const firstNode = focusableElements(container)[0];
+    if (firstNode) {
+      firstNode.focus();
+      return;
+    }
+
+    container?.focus();
+  }
+
+  function focusLastElement(container) {
+    const nodes = focusableElements(container);
+    const lastNode = nodes[nodes.length - 1];
+    if (lastNode) {
+      lastNode.focus();
+      return;
+    }
+
+    container?.focus();
+  }
+
+  function restoreWorkspaceDialogFocus() {
+    if (!workspaceDialogReturnSelector) {
+      return;
+    }
+
+    const selector = workspaceDialogReturnSelector;
+    requestAnimationFrame(() => {
+      document.querySelector(selector)?.focus();
+    });
+  }
+
+  function closeReviewPanel({ restoreFocus = false } = {}) {
+    if (!state.reviewPanelOpen) {
+      return;
+    }
+
+    state.reviewPanelOpen = false;
+    renderWorkspace();
+    if (restoreFocus) {
+      restoreWorkspaceDialogFocus();
+    }
+  }
+
+  function closeCloseConfirm({ restoreFocus = false } = {}) {
+    if (!state.closeConfirmOpen) {
+      return;
+    }
+
+    state.closeConfirmOpen = false;
+    renderWorkspace();
+    if (restoreFocus) {
+      restoreWorkspaceDialogFocus();
+    }
+  }
+
+  function closeAdminMergeConfirm({ restoreFocus = false } = {}) {
+    if (!state.adminMergeConfirmOpen) {
+      return;
+    }
+
+    state.adminMergeConfirmOpen = false;
+    renderWorkspace();
+    if (restoreFocus) {
+      restoreWorkspaceDialogFocus();
+    }
+  }
+
+  function activeWorkspaceDialogNode() {
+    if (state.adminMergeConfirmOpen) {
+      return workspaceNode.querySelector("[data-admin-merge-confirm-dialog]");
+    }
+
+    if (state.closeConfirmOpen) {
+      return workspaceNode.querySelector("[data-close-confirm-dialog]");
+    }
+
+    if (state.reviewPanelOpen) {
+      return workspaceNode.querySelector("[data-review-dialog]");
+    }
+
+    return null;
+  }
+
+  function closeActiveWorkspaceDialog({ restoreFocus = false } = {}) {
+    if (state.adminMergeConfirmOpen) {
+      closeAdminMergeConfirm({ restoreFocus });
+      return true;
+    }
+
+    if (state.closeConfirmOpen) {
+      closeCloseConfirm({ restoreFocus });
+      return true;
+    }
+
+    if (state.reviewPanelOpen) {
+      closeReviewPanel({ restoreFocus });
+      return true;
+    }
+
+    return false;
+  }
+
+  function focusWorkspaceDialog() {
+    requestAnimationFrame(() => {
+      const dialogNode = activeWorkspaceDialogNode();
+      const preferredNode = dialogNode?.querySelector("[data-dialog-initial-focus]");
+      if (preferredNode) {
+        preferredNode.focus();
+        return;
+      }
+
+      focusFirstElement(dialogNode);
+    });
+  }
+
+  function openFilterMenu() {
+    if (!filterMenuNode || !filterMenuToggleNode) {
+      return;
+    }
+
+    if (refreshMenuNode && !refreshMenuNode.hidden) {
+      closeRefreshMenu();
+    }
+
+    filterMenuToggleNode.setAttribute("aria-expanded", "true");
+    filterMenuNode.hidden = false;
+    requestAnimationFrame(() => {
+      focusFirstElement(filterMenuNode);
+    });
+  }
+
+  function closeFilterMenu({ restoreFocus = false } = {}) {
+    if (!filterMenuNode || !filterMenuToggleNode) {
+      return;
+    }
+
+    filterMenuNode.hidden = true;
+    filterMenuToggleNode.setAttribute("aria-expanded", "false");
+    if (restoreFocus) {
+      requestAnimationFrame(() => {
+        filterMenuToggleNode.focus();
+      });
+    }
+  }
+
+  function openRefreshMenu() {
+    if (!refreshMenuNode || !refreshMenuToggleNode) {
+      return;
+    }
+
+    if (filterMenuNode && !filterMenuNode.hidden) {
+      closeFilterMenu();
+    }
+
+    refreshMenuToggleNode.setAttribute("aria-expanded", "true");
+    refreshMenuNode.hidden = false;
+    requestAnimationFrame(() => {
+      focusFirstElement(refreshMenuNode);
+    });
+  }
+
+  function closeRefreshMenu({ restoreFocus = false } = {}) {
+    if (!refreshMenuNode || !refreshMenuToggleNode) {
+      return;
+    }
+
+    refreshMenuNode.hidden = true;
+    refreshMenuToggleNode.setAttribute("aria-expanded", "false");
+    if (restoreFocus) {
+      requestAnimationFrame(() => {
+        refreshMenuToggleNode.focus();
+      });
+    }
   }
 
   function reportClientPerformanceMilestone(milestone, durationMs, metadata = null) {
@@ -1477,11 +1669,18 @@
     return `<aside class="review-overlay${state.reviewPanelOpen ? " open" : ""}" data-review-overlay>
       <div class="review-overlay-scrim" data-review-close></div>
       <div class="review-flyout">
-        <section class="workspace-card review-flyout-card">
+        <section class="workspace-card review-flyout-card" id="review-dialog" role="dialog" aria-modal="true" aria-labelledby="review-dialog-title" aria-describedby="review-dialog-description" tabindex="-1" data-review-dialog>
           <div class="review-sidebar-stack">
+            <div class="workspace-card-header">
+              <div>
+                <h3 id="review-dialog-title">Submit review</h3>
+                <p class="workspace-header-subline" id="review-dialog-description">Add a summary comment and choose how to send your review.</p>
+              </div>
+              <button class="toolbar-chip review-action-toggle" type="button" data-review-close>Close</button>
+            </div>
             <form class="review-form" data-review-form data-repo-full-name="${escapeHtml(details.repoFullName)}" data-pr-number="${details.pullNumber}">
               <label class="review-form-label" for="review-summary-textarea">Summary</label>
-              <textarea id="review-summary-textarea" class="review-textarea" name="body" rows="5" placeholder="${reviewPlaceholder}"></textarea>
+              <textarea id="review-summary-textarea" class="review-textarea" name="body" rows="5" placeholder="${reviewPlaceholder}" data-dialog-initial-focus></textarea>
               <div class="review-actions">
                 <button class="review-button review-comment" type="submit" data-review-action="COMMENT">Comment</button>
                 <button class="review-button review-approve" type="submit" data-review-action="APPROVE"${isOwnPullRequest ? " disabled" : ""}>Approve</button>
@@ -1501,11 +1700,11 @@
     return `<aside class="review-overlay${state.closeConfirmOpen ? " open" : ""}" data-close-confirm-overlay>
       <div class="review-overlay-scrim" data-close-confirm-cancel></div>
       <div class="review-flyout close-confirm-flyout">
-        <section class="workspace-card close-confirm-card">
-          <h3>Close pull request?</h3>
-          <p class="workspace-header-subline">This will close <strong>${escapeHtml(details.repoFullName)}#${details.pullNumber}</strong> without merging it.</p>
+        <section class="workspace-card close-confirm-card" id="close-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="close-confirm-title" aria-describedby="close-confirm-description" tabindex="-1" data-close-confirm-dialog>
+          <h3 id="close-confirm-title">Close pull request?</h3>
+          <p class="workspace-header-subline" id="close-confirm-description">This will close <strong>${escapeHtml(details.repoFullName)}#${details.pullNumber}</strong> without merging it.</p>
           <div class="close-confirm-actions">
-            <button class="toolbar-chip review-action-toggle" type="button" data-close-confirm-cancel>Cancel</button>
+            <button class="toolbar-chip review-action-toggle" type="button" data-close-confirm-cancel data-dialog-initial-focus>Cancel</button>
             <button class="toolbar-chip workspace-action-button workspace-action-close" type="button" data-close-confirm-accept>Close pull request</button>
           </div>
         </section>
@@ -1517,11 +1716,11 @@
     return `<aside class="review-overlay${state.adminMergeConfirmOpen ? " open" : ""}" data-admin-merge-confirm-overlay>
       <div class="review-overlay-scrim" data-admin-merge-confirm-cancel></div>
       <div class="review-flyout close-confirm-flyout">
-        <section class="workspace-card close-confirm-card">
-          <h3>Admin merge required</h3>
-          <p class="workspace-header-subline">This merge currently requires admin privileges. Confirm that you want to ${escapeHtml(String(details.preferredMergeMethod || "merge"))} this pull request as an admin.</p>
+        <section class="workspace-card close-confirm-card" id="admin-merge-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="admin-merge-confirm-title" aria-describedby="admin-merge-confirm-description" tabindex="-1" data-admin-merge-confirm-dialog>
+          <h3 id="admin-merge-confirm-title">Admin merge required</h3>
+          <p class="workspace-header-subline" id="admin-merge-confirm-description">This merge currently requires admin privileges. Confirm that you want to ${escapeHtml(String(details.preferredMergeMethod || "merge"))} this pull request as an admin.</p>
           <div class="close-confirm-actions">
-            <button class="toolbar-chip review-action-toggle" type="button" data-admin-merge-confirm-cancel>Cancel</button>
+            <button class="toolbar-chip review-action-toggle" type="button" data-admin-merge-confirm-cancel data-dialog-initial-focus>Cancel</button>
             <button class="toolbar-chip workspace-action-button workspace-action-merge" type="button" data-admin-merge-confirm-accept>Confirm merge</button>
           </div>
         </section>
@@ -1589,18 +1788,18 @@
                   ${updateBranchConfig.visible ? `<button class="toolbar-chip workspace-action-button workspace-action-update" type="button" data-update-branch${updateBranchConfig.enabled && !actionState.inFlight ? "" : " disabled"}>
                     <span>Update branch</span>
                   </button>` : ""}
-                  ${!updateBranchConfig.visible && mergeConfig.visible ? `<button class="toolbar-chip workspace-action-button workspace-action-merge" type="button" data-merge-pr${mergeConfig.enabled && !actionState.inFlight ? "" : " disabled"}>
+                  ${!updateBranchConfig.visible && mergeConfig.visible ? `<button class="toolbar-chip workspace-action-button workspace-action-merge" type="button" data-merge-pr${mergeConfig.adminOnly ? ' aria-haspopup="dialog" aria-controls="admin-merge-confirm-dialog"' : ""}${mergeConfig.enabled && !actionState.inFlight ? "" : " disabled"}>
                     <span>${escapeHtml(mergeConfig.label)}</span>
                     ${mergeConfig.adminOnly ? '<span class="workspace-action-badge">Admin only</span>' : ""}
                   </button>` : ""}
                 </div>` : ""}
                 <div class="workspace-action-rail workspace-action-rail-secondary">
-                  <button class="toolbar-chip review-action-toggle" type="button" data-review-open>
+                  <button class="toolbar-chip review-action-toggle" type="button" data-review-open aria-haspopup="dialog" aria-expanded="${state.reviewPanelOpen ? "true" : "false"}" aria-controls="review-dialog">
                     <span class="octicon">${iconSvg.review}</span>
                     <span>Review</span>
                     ${pendingCount ? `<span class="review-action-count">${pendingCount}</span>` : ""}
                   </button>
-                  ${closeConfig.visible ? `<button class="toolbar-chip workspace-action-button workspace-action-close" type="button" data-close-pr${closeConfig.enabled && !actionState.inFlight ? "" : " disabled"}>
+                  ${closeConfig.visible ? `<button class="toolbar-chip workspace-action-button workspace-action-close" type="button" data-close-pr aria-haspopup="dialog" aria-controls="close-confirm-dialog"${closeConfig.enabled && !actionState.inFlight ? "" : " disabled"}>
                     <span class="octicon">${iconSvg.close}</span>
                     <span>Close</span>
                   </button>` : ""}
@@ -2298,11 +2497,10 @@
   workspaceNode.addEventListener("click", (event) => {
     const reviewOpen = event.target.closest("[data-review-open]");
     if (reviewOpen) {
+      workspaceDialogReturnSelector = "[data-review-open]";
       state.reviewPanelOpen = true;
       renderWorkspace();
-      requestAnimationFrame(() => {
-        document.querySelector(".review-flyout textarea[name='body']")?.focus();
-      });
+      focusWorkspaceDialog();
       return;
     }
 
@@ -2315,22 +2513,19 @@
 
     const reviewClose = event.target.closest("[data-review-close]");
     if (reviewClose) {
-      state.reviewPanelOpen = false;
-      renderWorkspace();
+      closeReviewPanel({ restoreFocus: true });
       return;
     }
 
     const closeConfirmCancel = event.target.closest("[data-close-confirm-cancel]");
     if (closeConfirmCancel) {
-      state.closeConfirmOpen = false;
-      renderWorkspace();
+      closeCloseConfirm({ restoreFocus: true });
       return;
     }
 
     const adminMergeConfirmCancel = event.target.closest("[data-admin-merge-confirm-cancel]");
     if (adminMergeConfirmCancel) {
-      state.adminMergeConfirmOpen = false;
-      renderWorkspace();
+      closeAdminMergeConfirm({ restoreFocus: true });
       return;
     }
 
@@ -2340,8 +2535,10 @@
       if (details) {
         const mergeConfig = mergeButtonConfig(details);
         if (mergeConfig.adminOnly) {
+          workspaceDialogReturnSelector = "[data-merge-pr]";
           state.adminMergeConfirmOpen = true;
           renderWorkspace();
+          focusWorkspaceDialog();
           return;
         }
         submitPullRequestAction(details, "merge");
@@ -2351,8 +2548,10 @@
 
     const closeButton = event.target.closest("[data-close-pr]");
     if (closeButton) {
+      workspaceDialogReturnSelector = "[data-close-pr]";
       state.closeConfirmOpen = true;
       renderWorkspace();
+      focusWorkspaceDialog();
       return;
     }
 
@@ -2695,11 +2894,12 @@
   });
 
   filterMenuToggleNode?.addEventListener("click", () => {
-    const nextExpanded = filterMenuToggleNode.getAttribute("aria-expanded") !== "true";
-    filterMenuToggleNode.setAttribute("aria-expanded", nextExpanded ? "true" : "false");
-    if (filterMenuNode) {
-      filterMenuNode.hidden = !nextExpanded;
+    if (filterMenuNode?.hidden === false) {
+      closeFilterMenu({ restoreFocus: true });
+      return;
     }
+
+    openFilterMenu();
   });
 
   document.addEventListener("click", (event) => {
@@ -2711,16 +2911,16 @@
       return;
     }
 
-    filterMenuNode.hidden = true;
-    filterMenuToggleNode.setAttribute("aria-expanded", "false");
+    closeFilterMenu();
   });
 
   refreshMenuToggleNode?.addEventListener("click", () => {
-    const nextExpanded = refreshMenuToggleNode.getAttribute("aria-expanded") !== "true";
-    refreshMenuToggleNode.setAttribute("aria-expanded", nextExpanded ? "true" : "false");
-    if (refreshMenuNode) {
-      refreshMenuNode.hidden = !nextExpanded;
+    if (refreshMenuNode?.hidden === false) {
+      closeRefreshMenu({ restoreFocus: true });
+      return;
     }
+
+    openRefreshMenu();
   });
 
   document.addEventListener("click", (event) => {
@@ -2732,8 +2932,74 @@
       return;
     }
 
-    refreshMenuNode.hidden = true;
-    refreshMenuToggleNode.setAttribute("aria-expanded", "false");
+    closeRefreshMenu();
+  });
+
+  document.addEventListener("focusin", (event) => {
+    if (filterMenuNode && !filterMenuNode.hidden) {
+      const insideFilterMenu = event.target.closest("[data-filter-menu]") || event.target.closest("[data-filter-menu-toggle]");
+      if (!insideFilterMenu) {
+        closeFilterMenu();
+      }
+    }
+
+    if (refreshMenuNode && !refreshMenuNode.hidden) {
+      const insideRefreshMenu = event.target.closest("[data-refresh-menu]") || event.target.closest("[data-refresh-menu-toggle]");
+      if (!insideRefreshMenu) {
+        closeRefreshMenu();
+      }
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    const dialogNode = activeWorkspaceDialogNode();
+    if (dialogNode) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeActiveWorkspaceDialog({ restoreFocus: true });
+        return;
+      }
+
+      if (event.key === "Tab") {
+        const focusable = focusableElements(dialogNode);
+        if (!focusable.length) {
+          event.preventDefault();
+          dialogNode.focus();
+          return;
+        }
+
+        if (!dialogNode.contains(document.activeElement)) {
+          event.preventDefault();
+          focusFirstElement(dialogNode);
+          return;
+        }
+
+        const firstNode = focusable[0];
+        const lastNode = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === firstNode) {
+          event.preventDefault();
+          focusLastElement(dialogNode);
+          return;
+        }
+
+        if (!event.shiftKey && document.activeElement === lastNode) {
+          event.preventDefault();
+          focusFirstElement(dialogNode);
+        }
+      }
+      return;
+    }
+
+    if (event.key === "Escape" && filterMenuNode && !filterMenuNode.hidden) {
+      event.preventDefault();
+      closeFilterMenu({ restoreFocus: true });
+      return;
+    }
+
+    if (event.key === "Escape" && refreshMenuNode && !refreshMenuNode.hidden) {
+      event.preventDefault();
+      closeRefreshMenu({ restoreFocus: true });
+    }
   });
 
   advancedFilterLoadNode?.addEventListener("click", async () => {
