@@ -334,7 +334,7 @@ Prioritized list of known security action items. Add new items when issues are f
 | ID | Item | Status | Ref |
 |---|---|---|---|
 | BACK-013 | Fix CSRF secret fallback to throw instead of using hardcoded string | `todo` (fallback confirmed unreachable at runtime) | TEST-016 |
-| BACK-014 | Add explicit `escapeHtml(label)` to markdown `renderInline` link labels | `todo` | TEST-009 |
+| BACK-014 | Add explicit `escapeHtml(label)` to markdown `renderInline` link labels | `done` | TEST-009 |
 | BACK-015 | Add max-size eviction to `TtlCache` | `todo` | TEST-008 |
 | BACK-016 | Add explicit positive-integer check to PR number validation | `todo` ⚠️ confirmed — negatives/floats/large ints reach GitHub API | TEST-015 |
 | BACK-017 | Consider switching base image to distroless Node for reduced attack surface | `todo` | — |

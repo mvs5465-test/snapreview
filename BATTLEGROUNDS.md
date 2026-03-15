@@ -487,7 +487,7 @@ Future regression scenario:
 ```
 
 ### Result
-**Vulnerable:** No — currently safe due to call ordering. Latent risk.
+**Vulnerable:** No — fixed on 2026-03-14 by making link-label escaping explicit in `renderInline()`.
 
 ### Remediation
 Add explicit `escapeHtml(label)` to make the safety obvious and ordering-independent:
@@ -496,7 +496,7 @@ Add explicit `escapeHtml(label)` to make the safety obvious and ordering-indepen
 ```
 
 ### Notes
-Low priority but high value as a code clarity fix. Prevents future regression.
+Regression guard added in `test/security.test.js` to keep the explicit escaping call in place.
 
 ---
 

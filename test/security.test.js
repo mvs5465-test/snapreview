@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { PassThrough } from "node:stream";
 import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { buildClientSessionState } from "../src/client-state.js";
@@ -116,6 +117,13 @@ test("http responses do not echo configured secrets", async () => {
   } finally {
     await stopChild();
   }
+});
+
+test("markdown link labels are explicitly escaped in renderInline", async () => {
+  const appSource = await readFile(join(repoRoot, "public/app.js"), "utf8");
+  const linkReplacement = '.replace(/\\[([^\\]]+)\\]\\((https?:\\/\\/[^)\\s]+)\\)/g, (_, label, url) => `<a href="${escapeHtml(safeExternalUrl(url))}" target="_blank" rel="noreferrer">${escapeHtml(label)}</a>`);';
+
+  assert.equal(appSource.includes(linkReplacement), true);
 });
 
 async function waitForServer(url, attempts = 30) {

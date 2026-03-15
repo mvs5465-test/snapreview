@@ -167,8 +167,8 @@ The app caches data in memory with no size limit. A logged-in user hitting many 
 *Status: Not yet tested*
 
 **TEST-009 — A future developer could accidentally introduce XSS**
-The code that renders PR body text is safe right now, but only because of a non-obvious ordering. A future refactor could accidentally break it.
-*Status: Not yet tested — currently safe*
+The markdown link renderer now escapes link labels explicitly instead of relying on a subtle ordering detail. That closes the future-refactor risk that could have turned a safe path into XSS.
+*Status: Fixed — 2026-03-14*
 
 **TEST-015 — What happens with weird pull request numbers?** ✗ PARTIAL VULNERABILITY
 Most garbage input (letters, null, path traversal, zero) is correctly rejected with a 400. But negative numbers (`-1`), floats (`1.5`), and very large integers (`99999999999999`) all pass the app's validation and get sent to the GitHub API, which returns a 404 that comes back as a 500 error. No actual injection is possible since GitHub validates server-side, but it's unnecessary API traffic and a 500 that leaks GitHub's error URL. The fix is a two-line validation change.
