@@ -51,6 +51,7 @@ env:
   PREAUTH_IDENTITY_HEADER: "x-auth-request-user"
   PREAUTH_EMAIL_HEADER: "x-auth-request-email"
   # Optional trusted groups header and allowlist, e.g. "snapreview-users,platform-admins".
+  # Empty means ALL authenticated workforce identities are allowed through the group gate.
   PREAUTH_GROUPS_HEADER: "x-auth-request-groups"
   PREAUTH_ALLOWED_GROUPS: ""
   CACHE_TTL_MS: "120000"

@@ -45,11 +45,39 @@ test("trusted-header mode reads configured identity headers", () => {
 });
 
 test("group allowlist is optional in trusted-header mode", () => {
-  const config = getPreauthConfig({
-    PREAUTH_MODE: "trusted-header"
-  });
+  const originalWarn = console.warn;
+  const warnings = [];
+  console.warn = (message) => warnings.push(message);
 
-  assert.equal(isPreauthGroupAllowed({}, config), true);
+  try {
+    const config = getPreauthConfig({
+      PREAUTH_MODE: "trusted-header"
+    });
+
+    assert.equal(isPreauthGroupAllowed({}, config), true);
+    assert.deepEqual(warnings, [
+      "snapreview: PREAUTH_ALLOWED_GROUPS is empty; all authenticated workforce identities will pass the trusted-header group gate"
+    ]);
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test("trusted-header mode with allowed groups does not warn", () => {
+  const originalWarn = console.warn;
+  const warnings = [];
+  console.warn = (message) => warnings.push(message);
+
+  try {
+    getPreauthConfig({
+      PREAUTH_MODE: "trusted-header",
+      PREAUTH_ALLOWED_GROUPS: "platform-admins"
+    });
+
+    assert.deepEqual(warnings, []);
+  } finally {
+    console.warn = originalWarn;
+  }
 });
 
 test("invalid preauth mode is rejected", () => {

@@ -19,6 +19,16 @@ function parseGroups(value) {
     .filter(Boolean);
 }
 
+function warnOnPermissiveTrustedHeaderConfig(mode, allowedGroups) {
+  if (mode !== "trusted-header" || allowedGroups.size > 0) {
+    return;
+  }
+
+  console.warn(
+    "snapreview: PREAUTH_ALLOWED_GROUPS is empty; all authenticated workforce identities will pass the trusted-header group gate"
+  );
+}
+
 export function getPreauthConfig(env = process.env) {
   const mode = String(env.PREAUTH_MODE || "disabled").trim().toLowerCase();
   if (!["disabled", "trusted-header"].includes(mode)) {
@@ -29,6 +39,7 @@ export function getPreauthConfig(env = process.env) {
   const emailHeader = normalizeHeaderName(env.PREAUTH_EMAIL_HEADER, "x-auth-request-email");
   const groupsHeader = normalizeHeaderName(env.PREAUTH_GROUPS_HEADER, "x-auth-request-groups");
   const allowedGroups = parseAllowedGroups(env.PREAUTH_ALLOWED_GROUPS);
+  warnOnPermissiveTrustedHeaderConfig(mode, allowedGroups);
 
   return {
     mode,
