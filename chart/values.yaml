@@ -80,6 +80,8 @@ secretEnv:
   githubClientSecretKey: "client_secret"
   sessionSecretKey: "session_secret"
   redisUrlKey: "redis_url"
+  # Optional key in the same Secret for securing /metrics with Bearer auth.
+  metricsTokenKey: ""
 
 metrics:
   enabled: false

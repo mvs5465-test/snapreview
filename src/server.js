@@ -32,6 +32,7 @@ import {
 import { buildAuthorizationDiagnostics } from "./authz-diagnostics.js";
 import { auditLog, logger, requestLogger } from "./logger.js";
 import { applyClientSessionState } from "./client-state.js";
+import { isMetricsRequestAuthorized } from "./metrics-auth.js";
 import { metricsContentType, metricsMiddleware, recordClientPerformanceMilestone, renderMetrics } from "./metrics.js";
 import { getPreauthConfig, hasPreauthIdentity, isPreauthBypassPath, isPreauthGroupAllowed, readPreauthIdentity } from "./preauth.js";
 import { mutationAuthorizationError } from "./pull-request-auth.js";
@@ -1425,6 +1426,10 @@ app.post("/api/pull-request-close", requireAuth, writeRateLimiter, requireTruste
 });
 
 app.get("/metrics", async (req, res) => {
+  if (!isMetricsRequestAuthorized(req.headers.authorization)) {
+    return res.status(401).send("Unauthorized");
+  }
+
   res.setHeader("Content-Type", metricsContentType());
   res.send(await renderMetrics());
 });
