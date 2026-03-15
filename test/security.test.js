@@ -277,6 +277,7 @@ test("startup warns when repo allowlist and preauth groups are left open", async
     LOG_LEVEL: "warn",
     ALLOWED_GITHUB_USERS: "alice",
     PREAUTH_MODE: "trusted-header",
+    INGRESS_SHARED_SECRET: "proxy-secret-for-test",
     PREAUTH_ALLOWED_GROUPS: "",
     ALLOWED_GITHUB_REPOSITORIES: ""
   };
