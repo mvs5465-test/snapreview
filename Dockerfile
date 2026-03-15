@@ -15,4 +15,4 @@ EXPOSE 8080
 
 USER node
 
-CMD ["node", "src/server.js"]
+CMD ["node", "src/bootstrap.js"]
