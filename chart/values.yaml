@@ -26,6 +26,17 @@ resources:
     memory: "512Mi"
     cpu: "500m"
 
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+
+containerSecurityContext:
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
 env:
   NODE_ENV: "production"
   GITHUB_MODE: "ghec"
