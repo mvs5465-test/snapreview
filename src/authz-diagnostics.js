@@ -6,6 +6,10 @@ export function buildAuthorizationDiagnostics(context = {}) {
     draft: Boolean(context.draft),
     mergeable: context.mergeable == null ? null : Boolean(context.mergeable),
     mergeableState: context.mergeableState || null,
+    preferredMergeMethod: context.preferredMergeMethod || null,
+    availableMergeMethods: Array.isArray(context.availableMergeMethods)
+      ? context.availableMergeMethods.map((method) => String(method))
+      : [],
     viewerPermissions: {
       pull: Boolean(context.viewerPermissions?.pull),
       triage: Boolean(context.viewerPermissions?.triage),

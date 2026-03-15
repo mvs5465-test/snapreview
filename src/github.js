@@ -537,6 +537,39 @@ function summarizeViewerPermissions(permissions = {}) {
   };
 }
 
+export function summarizeRepoMergeMethods(repo = {}) {
+  const availableMergeMethods = [];
+
+  if (repo.allow_squash_merge) {
+    availableMergeMethods.push("squash");
+  }
+
+  if (repo.allow_merge_commit) {
+    availableMergeMethods.push("merge");
+  }
+
+  if (repo.allow_rebase_merge) {
+    availableMergeMethods.push("rebase");
+  }
+
+  return {
+    availableMergeMethods,
+    preferredMergeMethod: availableMergeMethods[0] || null
+  };
+}
+
+async function getViewerPermissions(octokit, owner, repo) {
+  const response = await octokit.repos.get({
+    owner,
+    repo
+  });
+
+  return {
+    viewerPermissions: summarizeViewerPermissions(response.data?.permissions),
+    ...summarizeRepoMergeMethods(response.data || {})
+  };
+}
+
 function summarizeTokenScopes(headers = {}) {
   return String(headers["x-oauth-scopes"] || headers["X-OAuth-Scopes"] || "")
     .split(",")
@@ -544,7 +577,7 @@ function summarizeTokenScopes(headers = {}) {
     .filter(Boolean);
 }
 
-export async function getPullRequestDetails(org, repoFullName, pullNumber, authToken) {
+export async function getPullRequestDetails(org, repoFullName, pullNumber, authToken, options = {}) {
   return observeGithubOperation(
     "get_pull_request_details",
     {
@@ -554,7 +587,8 @@ export async function getPullRequestDetails(org, repoFullName, pullNumber, authT
     },
     async () => {
       const cacheKey = `pr:${org}:${repoFullName}:${pullNumber}:${authScopeKey(authToken)}`;
-      const cached = cache.get(cacheKey);
+      const useCache = !options?.fresh;
+      const cached = useCache ? cache.get(cacheKey) : null;
       if (cached) {
         return cached;
       }
@@ -568,7 +602,7 @@ export async function getPullRequestDetails(org, repoFullName, pullNumber, authT
       });
 
       const branchProtectionCache = new Map();
-      const [files, reviewComments, reviews, commits, combinedStatus, checkRuns, requiredChecks] = await Promise.all([
+      const [files, reviewComments, reviews, commits, combinedStatus, checkRuns, requiredChecks, repoSettings] = await Promise.all([
         paginate(octokit, octokit.pulls.listFiles, {
           owner,
           repo,
@@ -604,7 +638,8 @@ export async function getPullRequestDetails(org, repoFullName, pullNumber, authT
           ref: pull.data.head.sha,
           per_page: 100
         }).catch(() => null),
-        getRequiredChecks(octokit, owner, repo, pull.data.base.ref, branchProtectionCache).catch(() => ({ count: 0 }))
+        getRequiredChecks(octokit, owner, repo, pull.data.base.ref, branchProtectionCache).catch(() => ({ count: 0 })),
+        getViewerPermissions(octokit, owner, repo)
       ]);
 
       const reviewState = summarizeReviewState(pull.data, reviews);
@@ -644,7 +679,9 @@ export async function getPullRequestDetails(org, repoFullName, pullNumber, authT
         checksState,
         mergeable: pull.data.mergeable,
         mergeableState: pull.data.mergeable_state || "unknown",
-        viewerPermissions: summarizeViewerPermissions(pull.data.base.repo?.permissions),
+        viewerPermissions: repoSettings.viewerPermissions,
+        availableMergeMethods: repoSettings.availableMergeMethods,
+        preferredMergeMethod: repoSettings.preferredMergeMethod,
         changedFiles: pull.data.changed_files || files.length,
         files: files.slice(0, 25).map(summarizeFile),
         commits: commits.map(summarizeCommit),
@@ -695,11 +732,14 @@ export async function getPullRequestWriteContext(repoFullName, pullNumber, authT
     async () => {
       const octokit = createOctokit(authToken);
       const { owner, repo } = toOwnerRepo(repoFullName);
-      const response = await octokit.pulls.get({
-        owner,
-        repo,
-        pull_number: pullNumber
-      });
+      const [response, repoSettings] = await Promise.all([
+        octokit.pulls.get({
+          owner,
+          repo,
+          pull_number: pullNumber
+        }),
+        getViewerPermissions(octokit, owner, repo)
+      ]);
 
       return {
         repoFullName,
@@ -711,7 +751,9 @@ export async function getPullRequestWriteContext(repoFullName, pullNumber, authT
         repoPrivate: Boolean(response.data.base.repo?.private),
         mergeable: response.data.mergeable,
         mergeableState: response.data.mergeable_state || "unknown",
-        viewerPermissions: summarizeViewerPermissions(response.data.base.repo?.permissions),
+        viewerPermissions: repoSettings.viewerPermissions,
+        availableMergeMethods: repoSettings.availableMergeMethods,
+        preferredMergeMethod: repoSettings.preferredMergeMethod,
         tokenScopes: summarizeTokenScopes(response.headers)
       };
     }
@@ -777,7 +819,7 @@ export async function submitPullRequestReview(repoFullName, pullNumber, event, b
   );
 }
 
-export async function mergePullRequest(repoFullName, pullNumber, authToken) {
+export async function mergePullRequest(repoFullName, pullNumber, authToken, mergeMethod) {
   return observeGithubOperation(
     "merge_pull_request",
     {
@@ -787,31 +829,42 @@ export async function mergePullRequest(repoFullName, pullNumber, authToken) {
     async () => {
       const octokit = createOctokit(authToken);
       const { owner, repo } = toOwnerRepo(repoFullName);
-      const pull = await octokit.pulls.get({
-        owner,
-        repo,
-        pull_number: pullNumber
-      });
+      const [, repoResponse] = await Promise.all([
+        octokit.pulls.get({
+          owner,
+          repo,
+          pull_number: pullNumber
+        }),
+        octokit.repos.get({
+          owner,
+          repo
+        })
+      ]);
 
-      const preferredMethod = pull.data.base.repo?.allow_squash_merge
-        ? "squash"
-        : pull.data.base.repo?.allow_merge_commit
-          ? "merge"
-          : pull.data.base.repo?.allow_rebase_merge
-            ? "rebase"
-            : undefined;
+      const repoMergeMethods = summarizeRepoMergeMethods(repoResponse.data || {});
+      const requestedMergeMethod = mergeMethod ? String(mergeMethod).toLowerCase() : null;
+      const selectedMergeMethod = requestedMergeMethod && repoMergeMethods.availableMergeMethods.includes(requestedMergeMethod)
+        ? requestedMergeMethod
+        : repoMergeMethods.preferredMergeMethod;
+
+      if (!selectedMergeMethod) {
+        const error = new Error("No supported merge methods are enabled for this repository.");
+        error.status = 409;
+        throw error;
+      }
 
       const response = await octokit.pulls.merge({
         owner,
         repo,
         pull_number: pullNumber,
-        merge_method: preferredMethod
+        merge_method: selectedMergeMethod
       });
 
       return {
         merged: Boolean(response.data.merged),
         message: response.data.message || "",
-        sha: response.data.sha || ""
+        sha: response.data.sha || "",
+        mergeMethod: selectedMergeMethod
       };
     }
   );
@@ -838,6 +891,34 @@ export async function closePullRequest(repoFullName, pullNumber, authToken) {
       return {
         state: response.data.state || "closed",
         merged: Boolean(response.data.merged)
+      };
+    }
+  );
+}
+
+export async function updatePullRequestBranch(repoFullName, pullNumber, authToken, expectedHeadSha = null) {
+  return observeGithubOperation(
+    "update_pull_request_branch",
+    {
+      "github.repo_full_name": repoFullName,
+      "github.pull_number": pullNumber
+    },
+    async () => {
+      const octokit = createOctokit(authToken);
+      const { owner, repo } = toOwnerRepo(repoFullName);
+      const normalizedExpectedHeadSha = /^[0-9a-f]{40}$/i.test(String(expectedHeadSha || ""))
+        ? String(expectedHeadSha)
+        : undefined;
+
+      const response = await octokit.pulls.updateBranch({
+        owner,
+        repo,
+        pull_number: pullNumber,
+        expected_head_sha: normalizedExpectedHeadSha
+      });
+
+      return {
+        message: response.data?.message || "Branch update requested."
       };
     }
   );

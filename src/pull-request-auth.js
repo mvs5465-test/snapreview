@@ -37,7 +37,8 @@ export function getMergeAuthorization(context = {}) {
     visible,
     enabled: standardMergeEnabled || adminMergeEnabled,
     adminMergeEnabled,
-    mergeableState
+    mergeableState,
+    preferredMergeMethod: context.preferredMergeMethod || null
   };
 }
 
@@ -56,7 +57,7 @@ export function mutationAuthorizationError(context, kind) {
     };
   }
 
-  if (kind === "merge" || kind === "close") {
+  if (kind === "merge" || kind === "close" || kind === "update") {
     if (!context.viewerPermissions?.canWrite) {
       return {
         status: 403,
@@ -70,8 +71,26 @@ export function mutationAuthorizationError(context, kind) {
     };
   }
 
+  if (kind === "update") {
+    if (String(context.mergeableState || "unknown") !== "behind") {
+      return {
+        status: 409,
+        message: "This pull request is not behind the base branch."
+      };
+    }
+
+    return null;
+  }
+
   if (kind !== "merge") {
     return null;
+  }
+
+  if (!context.preferredMergeMethod) {
+    return {
+      status: 409,
+      message: "No supported merge methods are enabled for this repository."
+    };
   }
 
   if (context.draft) {

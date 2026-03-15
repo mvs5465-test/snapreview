@@ -33,6 +33,7 @@
   const queueStripNode = document.querySelector("[data-queue-strip]");
   const queueControlsNode = document.querySelector("[data-queue-controls]");
   const queueBodyNode = document.querySelector("[data-queue-body]");
+  const queueFooterNode = document.querySelector("[data-queue-footer]");
   const refreshSelectNode = document.querySelector("[data-refresh-select]");
   const refreshNowNode = document.querySelector("[data-refresh-now]");
   const refreshMenuToggleNode = document.querySelector("[data-refresh-menu-toggle]");
@@ -54,18 +55,24 @@
     return;
   }
 
+  const QUEUE_PAGE_SIZE = 25;
+
   const iconSvg = {
-    open: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.75 1.5a2.25 2.25 0 1 1 0 4.5 2.25 2.25 0 0 1 0-4.5Zm0 1.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 7a.75.75 0 0 1 .75.75v1.63a2.25 2.25 0 1 1-1.5 0v-1.63A.75.75 0 0 1 3.75 10Zm0 3a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm7-11.5a2.25 2.25 0 1 1 0 4.5 2.25 2.25 0 0 1 0-4.5Zm0 1.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm-.75 2.25a.75.75 0 0 1 1.5 0v1.18a2.75 2.75 0 0 1-.806 1.944L8.31 10.75a1.25 1.25 0 0 0-.366.884v.116a.75.75 0 0 1-1.5 0v-.116c0-.73.29-1.43.806-1.946l2.384-2.384c.235-.234.366-.553.366-.884V5.25Z"></path><path d="M6.75 3.25a.75.75 0 0 1 .75-.75h1.75a.75.75 0 0 1 0 1.5H7.5a.75.75 0 0 1-.75-.75Z"></path></svg>',
+    open: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Zm0 1.5a5 5 0 1 1 0 10A5 5 0 0 1 8 3Z"></path><path d="M8 4.75a.75.75 0 0 1 .75.75v2.75h2.75a.75.75 0 0 1 0 1.5H8a.75.75 0 0 1-.75-.75V5.5A.75.75 0 0 1 8 4.75Z"></path></svg>',
     approved: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0L2.22 7.28a.75.75 0 1 1 1.06-1.06L7 9.94l5.72-5.72a.75.75 0 0 1 1.06 0Z"></path></svg>',
     changes: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.75.75 0 1 1 1.06 1.06L9.06 8l3.22 3.22a.75.75 0 1 1-1.06 1.06L8 9.06l-3.22 3.22a.75.75 0 1 1-1.06-1.06L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"></path></svg>',
     draft: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 1.75A1.75 1.75 0 0 1 4.25 0h7.5A1.75 1.75 0 0 1 13.5 1.75v12.5A1.75 1.75 0 0 1 11.75 16h-7.5A1.75 1.75 0 0 1 2.5 14.25V1.75Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25V1.75a.25.25 0 0 0-.25-.25h-7.5Z"></path><path d="M5.75 4.75a.75.75 0 0 1 .75-.75h3a.75.75 0 0 1 0 1.5h-3a.75.75 0 0 1-.75-.75Zm0 3.5A.75.75 0 0 1 6.5 7.5h3a.75.75 0 0 1 0 1.5h-3a.75.75 0 0 1-.75-.75Zm.75 2.75a.75.75 0 0 0 0 1.5h1.5a.75.75 0 0 0 0-1.5H6.5Z"></path></svg>',
+    attention: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8.75 3.5a.75.75 0 0 0-1.5 0v4.75a.75.75 0 0 0 1.5 0V3.5Z"></path><path d="M8 10.75a1.125 1.125 0 1 0 0 2.25 1.125 1.125 0 0 0 0-2.25Z"></path></svg>',
     review: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 2A1.75 1.75 0 0 0 0 3.75v6.5C0 11.216.784 12 1.75 12H4.5v3.25a.75.75 0 0 0 1.238.57L9.8 12h4.45A1.75 1.75 0 0 0 16 10.25v-6.5A1.75 1.75 0 0 0 14.25 2H1.75Zm0 1.5h12.5a.25.25 0 0 1 .25.25v6.5a.25.25 0 0 1-.25.25H9.5a.75.75 0 0 0-.52.21L6 13.44V11.25a.75.75 0 0 0-.75-.75h-3.5a.25.25 0 0 1-.25-.25v-6.5a.25.25 0 0 1 .25-.25Z"></path></svg>',
     checks: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0a5.5 5.5 0 0 0-5.236 7.178c.11.354.034.74-.166 1.05L1.13 10.64a1.75 1.75 0 0 0 1.48 2.69h1.741a.75.75 0 0 1 .62.328l1.246 1.869A1.75 1.75 0 0 0 9.136 15h1.364A5.5 5.5 0 0 0 8 0Zm3.28 6.28-3.25 3.25a.75.75 0 0 1-1.06 0L5.22 7.78a.75.75 0 0 1 1.06-1.06L7.5 7.94l2.72-2.72a.75.75 0 0 1 1.06 1.06Z"></path></svg>',
+    dot: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.5"></circle></svg>',
     comment: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 2A1.75 1.75 0 0 0 0 3.75v6.5C0 11.216.784 12 1.75 12H4.5v3.25a.75.75 0 0 0 1.238.57L9.8 12h4.45A1.75 1.75 0 0 0 16 10.25v-6.5A1.75 1.75 0 0 0 14.25 2H1.75Z"></path></svg>',
     clock: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM3 8a5 5 0 1 1 5 5 5 5 0 0 1-5-5Zm5.75-2.5a.75.75 0 0 0-1.5 0v2.69l-1.72 1.72a.75.75 0 1 0 1.06 1.06l1.94-1.94a.75.75 0 0 0 .22-.53V5.5Z"></path></svg>',
     code: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.78 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 1 1-1.06-1.06L13.47 8 9.78 4.28a.75.75 0 0 1 0-1.06Zm-3.56 0a.75.75 0 0 1 0 1.06L2.53 8l3.69 3.72a.75.75 0 1 1-1.06 1.06L.91 8.53a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0Z"></path></svg>'
     ,
     external: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 1a.75.75 0 0 0 0 1.5h1.94L7.22 7.72a.75.75 0 1 0 1.06 1.06l5.22-5.22V5.5a.75.75 0 0 0 1.5 0V1.75A.75.75 0 0 0 14.25 1H10.5Z"></path><path d="M3.75 2A1.75 1.75 0 0 0 2 3.75v8.5C2 13.216 2.784 14 3.75 14h8.5A1.75 1.75 0 0 0 14 12.25V8.5a.75.75 0 0 0-1.5 0v3.75a.25.25 0 0 1-.25.25h-8.5a.25.25 0 0 1-.25-.25v-8.5a.25.25 0 0 1 .25-.25H7.5A.75.75 0 0 0 7.5 2h-3.75Z"></path></svg>'
+    ,
+    close: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.75.75 0 1 1 1.06 1.06L9.06 8l3.22 3.22a.75.75 0 1 1-1.06 1.06L8 9.06l-3.22 3.22a.75.75 0 1 1-1.06-1.06L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"></path></svg>'
   };
 
   const state = {
@@ -73,12 +80,16 @@
     selectedKey: null,
     detailsCache: new Map(),
     activeFileByPr: new Map(),
+    activeConversationByPr: new Map(),
     activeWorkspaceTabByPr: new Map(),
     collapsedFiles: new Set(),
     expandedLargeFiles: new Set(),
     prActionState: new Map(),
     reviewPanelOpen: false,
-    queueCollapsed: false,
+    closeConfirmOpen: false,
+    adminMergeConfirmOpen: false,
+    queueMode: "expanded",
+    queueVisibleCount: QUEUE_PAGE_SIZE,
     pendingReviews: new Map(),
     refreshInFlight: false,
     advancedFiltersLoading: false,
@@ -158,11 +169,11 @@
       case "failing":
         return "badge failing";
       case "needs review":
-      case "draft":
       case "pending":
-        return "badge pending";
       case "missing":
-        return "badge missing";
+        return "badge warning";
+      case "draft":
+        return "badge pending";
       case "none":
         return "badge muted";
       default:
@@ -179,8 +190,10 @@
       case "failing":
         return iconSvg.changes;
       case "needs review":
+        return iconSvg.attention;
       case "pending":
-        return iconSvg.review;
+      case "missing":
+        return iconSvg.dot;
       case "draft":
         return iconSvg.draft;
       default:
@@ -210,7 +223,7 @@
       case "changes requested":
         return { icon: iconSvg.changes, label: "Changes requested", tone: "failing" };
       default:
-        return { icon: iconSvg.review, label: "Needs review", tone: "warning" };
+        return { icon: iconSvg.attention, label: "Needs review", tone: "warning" };
     }
   }
 
@@ -221,9 +234,9 @@
       case "failing":
         return { icon: iconSvg.changes, label: "Checks failing", tone: "failing" };
       case "pending":
-        return { icon: iconSvg.review, label: "Checks pending", tone: "pending" };
+        return { icon: iconSvg.dot, label: "Checks pending", tone: "warning" };
       case "missing":
-        return { icon: iconSvg.comment, label: "Required checks missing", tone: "pending" };
+        return { icon: iconSvg.dot, label: "Required checks missing", tone: "warning" };
       case "none":
         return { icon: iconSvg.code, label: "No checks", tone: "neutral" };
       default:
@@ -273,6 +286,7 @@
   function mergeButtonConfig(details) {
     const viewerPermissions = details.viewerPermissions || {};
     const mergeableState = String(details.mergeableState || "unknown");
+    const preferredMergeMethod = String(details.preferredMergeMethod || "");
     const adminOnlyStates = new Set(["blocked", "behind", "unstable", "has_hooks"]);
     const visible = details.state === "open" && !details.merged;
     const standardMergeEnabled = Boolean(
@@ -291,9 +305,84 @@
 
     return {
       visible,
-      enabled: standardMergeEnabled || adminMergeEnabled,
-      label: adminMergeEnabled ? "Admin merge" : "Merge"
+      enabled: (standardMergeEnabled || adminMergeEnabled) && Boolean(preferredMergeMethod),
+      label: humanizeMergeMethod(preferredMergeMethod || "merge"),
+      adminOnly: adminMergeEnabled
     };
+  }
+
+  function updateBranchButtonConfig(details) {
+    const viewerPermissions = details.viewerPermissions || {};
+    const visible = details.state === "open" && !details.merged && String(details.mergeableState || "unknown") === "behind";
+    return {
+      visible,
+      enabled: visible && Boolean(viewerPermissions.canWrite)
+    };
+  }
+
+  function humanizeMergeMethod(method) {
+    switch (String(method || "").toLowerCase()) {
+      case "squash":
+        return "Squash merge";
+      case "rebase":
+        return "Rebase merge";
+      case "merge":
+      default:
+        return "Merge";
+    }
+  }
+
+  function workspaceReadinessMessage(details, pr, mergeConfig) {
+    if (details.mergeableState === "behind") {
+      return {
+        tone: "warning",
+        message: "This branch is behind the base branch. Update it before merging."
+      };
+    }
+
+    if (pr.reviewState === "needs review") {
+      return {
+        tone: "warning",
+        message: "This pull request still needs review before it should be merged."
+      };
+    }
+
+    if (pr.reviewState === "changes requested") {
+      return {
+        tone: "danger",
+        message: "Reviewers have requested changes before this should be merged."
+      };
+    }
+
+    if (pr.checksState === "missing") {
+      return {
+        tone: "warning",
+        message: "Required checks have not reported yet."
+      };
+    }
+
+    if (pr.checksState === "pending") {
+      return {
+        tone: "warning",
+        message: "Checks are still running."
+      };
+    }
+
+    if (pr.checksState === "failing") {
+      return {
+        tone: "danger",
+        message: "Checks are failing."
+      };
+    }
+
+    if (mergeConfig.adminOnly) {
+      return {
+        tone: "neutral",
+        message: "This merge currently requires admin privileges."
+      };
+    }
+
+    return null;
   }
 
   function closeButtonConfig(details) {
@@ -578,34 +667,98 @@
     </button>`;
   }
 
+  function renderCompactQueueItem(pr, label, selected = false) {
+    if (!pr) {
+      return `<div class="queue-compact-slot empty">
+        <span class="queue-compact-label">${escapeHtml(label)}</span>
+        <span class="queue-compact-title">None</span>
+      </div>`;
+    }
+
+    return `<button class="queue-compact-slot${selected ? " selected" : ""}" type="button" data-select-pr data-repo-full-name="${escapeHtml(pr.repoFullName)}" data-pr-number="${pr.number}">
+      <span class="queue-compact-label">${escapeHtml(label)}</span>
+      <span class="queue-compact-title">${escapeHtml(pr.title)}</span>
+      <span class="queue-compact-meta">${escapeHtml(pr.repo)} #${pr.number}</span>
+    </button>`;
+  }
+
+  function renderCompactQueue(pullRequests) {
+    if (!pullRequests.length) {
+      return '<div class="empty-state"><h3>No pull requests match these filters.</h3><p>Try widening the queue filters or picking another org.</p></div>';
+    }
+
+    const selectedIndex = state.selectedKey
+      ? pullRequests.findIndex((pr) => detailsKey(pr.repoFullName, pr.number) === state.selectedKey)
+      : 0;
+    const currentIndex = selectedIndex >= 0 ? selectedIndex : 0;
+    const previousPr = pullRequests[currentIndex - 1] || null;
+    const currentPr = pullRequests[currentIndex] || null;
+    const nextPr = pullRequests[currentIndex + 1] || null;
+
+    return `<div class="queue-compact-bar">
+      ${renderCompactQueueItem(previousPr, "Previous")}
+      ${renderCompactQueueItem(currentPr, "Current", true)}
+      ${renderCompactQueueItem(nextPr, "Next")}
+      <div class="queue-compact-progress">${currentIndex + 1} of ${pullRequests.length}</div>
+    </div>`;
+  }
+
   function renderQueue() {
     const pullRequests = filteredPullRequests();
 
-    if (!pullRequests.length) {
-      listNode.innerHTML = '<div class="empty-state"><h3>No pull requests match these filters.</h3><p>Try widening the queue filters or picking another org.</p></div>';
+    if (state.queueMode === "compact") {
+      listNode.innerHTML = renderCompactQueue(pullRequests);
+      if (queueFooterNode) {
+        queueFooterNode.innerHTML = "";
+        queueFooterNode.hidden = true;
+      }
       return;
     }
 
-    listNode.innerHTML = pullRequests.map(renderQueueItem).join("");
+    if (!pullRequests.length) {
+      listNode.innerHTML = '<div class="empty-state"><h3>No pull requests match these filters.</h3><p>Try widening the queue filters or picking another org.</p></div>';
+      if (queueFooterNode) {
+        queueFooterNode.innerHTML = "";
+        queueFooterNode.hidden = true;
+      }
+      return;
+    }
+
+    const visiblePullRequests = pullRequests.slice(0, state.queueVisibleCount);
+    listNode.innerHTML = visiblePullRequests.map(renderQueueItem).join("");
+
+    if (queueFooterNode) {
+      const remaining = pullRequests.length - visiblePullRequests.length;
+      queueFooterNode.hidden = remaining <= 0;
+      queueFooterNode.innerHTML = remaining > 0
+        ? `<button class="toolbar-chip queue-load-more" type="button" data-queue-load-more>Load ${Math.min(QUEUE_PAGE_SIZE, remaining)} more</button>`
+        : "";
+    }
   }
 
-  function syncQueueCollapsedUi() {
+  function syncQueueModeUi() {
     if (!queueStripNode || !queueControlsNode || !queueBodyNode) {
       return;
     }
 
-    queueStripNode.classList.toggle("collapsed", state.queueCollapsed);
-    queueControlsNode.hidden = state.queueCollapsed;
-    queueBodyNode.hidden = state.queueCollapsed;
+    const compact = state.queueMode === "compact";
+    queueStripNode.classList.toggle("compact", compact);
+    queueControlsNode.hidden = compact;
+    queueBodyNode.hidden = false;
 
     const toggle = queueStripNode.querySelector("[data-queue-toggle]");
     if (toggle) {
-      toggle.setAttribute("aria-expanded", state.queueCollapsed ? "false" : "true");
+      toggle.setAttribute("aria-expanded", compact ? "false" : "true");
+    }
+
+    const modeLabel = queueStripNode.querySelector("[data-queue-mode-label]");
+    if (modeLabel) {
+      modeLabel.textContent = compact ? "Compact" : "Expanded";
     }
 
     const chevron = queueStripNode.querySelector("[data-queue-chevron]");
     if (chevron) {
-      chevron.textContent = state.queueCollapsed ? "▸" : "▾";
+      chevron.textContent = compact ? "▸" : "▾";
     }
   }
 
@@ -951,6 +1104,15 @@
     `).join("");
   }
 
+  function renderConversationList(items, activeItemId) {
+    return items.map((item) => `
+      <button class="file-nav-item${item.id === activeItemId ? " selected" : ""}" type="button" data-select-conversation data-conversation-id="${escapeHtml(item.id)}">
+        <span class="file-nav-path">${escapeHtml(item.label)}</span>
+        <span class="file-nav-preview">${escapeHtml(item.author)}</span>
+      </button>
+    `).join("");
+  }
+
   function renderDiffSections(details) {
     return details.files.map((file) => {
       const fileCollapsed = isFileCollapsed(details, file);
@@ -1002,22 +1164,7 @@
 
   function conversationItems(details) {
     const items = [];
-    if (details.body?.trim()) {
-      items.push({
-        id: `description-${details.pullNumber}`,
-        kind: "description",
-        tone: "comment",
-        label: "Description",
-        icon: iconSvg.comment,
-        title: "Description",
-        body: details.body,
-        createdAt: details.createdAt,
-        author: details.author,
-        authorAvatarUrl: "",
-        meta: ""
-      });
-    }
-
+    let sequence = 0;
     for (const review of details.reviews || []) {
       if (!review.body?.trim() && !["APPROVED", "CHANGES_REQUESTED"].includes(review.state)) {
         continue;
@@ -1033,7 +1180,9 @@
         createdAt: review.submittedAt,
         author: review.author,
         authorAvatarUrl: review.authorAvatarUrl,
-        meta: reviewStateLabel(review.state)
+        meta: reviewStateLabel(review.state),
+        sortGroup: 2,
+        sequence: sequence += 1
       });
     }
 
@@ -1049,7 +1198,9 @@
         createdAt: commit.createdAt,
         author: commit.author,
         authorAvatarUrl: commit.authorAvatarUrl,
-        meta: commit.shortSha
+        meta: commit.shortSha,
+        sortGroup: 0,
+        sequence: sequence += 1
       });
     }
 
@@ -1065,21 +1216,33 @@
         createdAt: comment.createdAt,
         author: comment.author,
         authorAvatarUrl: comment.authorAvatarUrl,
-        meta: comment.path
+        meta: comment.path,
+        sortGroup: 1,
+        sequence: sequence += 1
       });
     }
 
-    return items.sort((left, right) => new Date(left.createdAt || 0) - new Date(right.createdAt || 0));
+    return items.sort((left, right) => {
+      const leftTime = new Date(left.createdAt || 0).getTime();
+      const rightTime = new Date(right.createdAt || 0).getTime();
+      if (leftTime !== rightTime) {
+        return leftTime - rightTime;
+      }
+      if (left.sortGroup !== right.sortGroup) {
+        return left.sortGroup - right.sortGroup;
+      }
+      return left.sequence - right.sequence;
+    });
   }
 
   function renderConversation(details) {
     const items = conversationItems(details);
     if (!items.length) {
-      return '<div class="empty-state"><h3>No conversation yet.</h3><p>Description, review summaries, and inline comments will appear here.</p></div>';
+      return '<div class="empty-state"><h3>No conversation yet.</h3><p>Reviews, commits, and inline comments will appear here.</p></div>';
     }
 
     return `<section class="conversation-list">${items.map((item) => `
-      <article class="workspace-card conversation-card conversation-${item.kind} conversation-tone-${item.tone}">
+      <article class="workspace-card conversation-card conversation-${item.kind} conversation-tone-${item.tone}" data-conversation-section data-conversation-id="${escapeHtml(item.id)}">
         <div class="conversation-card-header">
           <div class="conversation-card-leading">
             <span class="conversation-card-badge tone-${item.tone}">
@@ -1129,75 +1292,146 @@
     </aside>`;
   }
 
+  function renderCloseConfirm(details) {
+    return `<aside class="review-overlay${state.closeConfirmOpen ? " open" : ""}" data-close-confirm-overlay>
+      <div class="review-overlay-scrim" data-close-confirm-cancel></div>
+      <div class="review-flyout close-confirm-flyout">
+        <section class="workspace-card close-confirm-card">
+          <h3>Close pull request?</h3>
+          <p class="workspace-header-subline">This will close <strong>${escapeHtml(details.repoFullName)}#${details.pullNumber}</strong> without merging it.</p>
+          <div class="close-confirm-actions">
+            <button class="toolbar-chip review-action-toggle" type="button" data-close-confirm-cancel>Cancel</button>
+            <button class="toolbar-chip workspace-action-button workspace-action-close" type="button" data-close-confirm-accept>Close pull request</button>
+          </div>
+        </section>
+      </div>
+    </aside>`;
+  }
+
+  function renderAdminMergeConfirm(details) {
+    return `<aside class="review-overlay${state.adminMergeConfirmOpen ? " open" : ""}" data-admin-merge-confirm-overlay>
+      <div class="review-overlay-scrim" data-admin-merge-confirm-cancel></div>
+      <div class="review-flyout close-confirm-flyout">
+        <section class="workspace-card close-confirm-card">
+          <h3>Admin merge required</h3>
+          <p class="workspace-header-subline">This merge currently requires admin privileges. Confirm that you want to ${escapeHtml(String(details.preferredMergeMethod || "merge"))} this pull request as an admin.</p>
+          <div class="close-confirm-actions">
+            <button class="toolbar-chip review-action-toggle" type="button" data-admin-merge-confirm-cancel>Cancel</button>
+            <button class="toolbar-chip workspace-action-button workspace-action-merge" type="button" data-admin-merge-confirm-accept>Confirm merge</button>
+          </div>
+        </section>
+      </div>
+    </aside>`;
+  }
+
   function renderWorkspaceBody(pr, details) {
     const activeFileName = state.activeFileByPr.get(detailsKey(pr.repoFullName, pr.number)) || details.files[0]?.filename || "";
-    const lifecycle = lifecycleIcon("open", pr.draft);
-    const review = reviewIcon(pr.reviewState);
-    const checks = checksIcon(pr.checksState);
+    const conversationItemsList = conversationItems(details);
+    const activeConversationId = state.activeConversationByPr.get(detailsKey(pr.repoFullName, pr.number)) || conversationItemsList[0]?.id || "";
     const workspaceTab = activeWorkspaceTab(pr.repoFullName, pr.number);
     const mergeConfig = mergeButtonConfig(details);
+    const updateBranchConfig = updateBranchButtonConfig(details);
     const closeConfig = closeButtonConfig(details);
     const actionState = actionStateForPr(details.repoFullName, details.pullNumber);
+    const readinessMessage = workspaceReadinessMessage(details, pr, mergeConfig);
+    const statusBadges = [
+      renderStateBadge(lifecycleIcon("open", pr.draft)),
+      renderStateBadge(reviewIcon(pr.reviewState)),
+      renderStateBadge(checksIcon(pr.checksState))
+    ];
 
     if (details.files[0] && !state.activeFileByPr.has(detailsKey(pr.repoFullName, pr.number))) {
       state.activeFileByPr.set(detailsKey(pr.repoFullName, pr.number), details.files[0].filename);
     }
+    if (conversationItemsList[0] && !state.activeConversationByPr.has(detailsKey(pr.repoFullName, pr.number))) {
+      state.activeConversationByPr.set(detailsKey(pr.repoFullName, pr.number), conversationItemsList[0].id);
+    }
+
+    const conversationCount = conversationItemsList.length;
 
     return `<div class="workspace-body">
       <div class="workspace-main">
         <section class="workspace-card workspace-header-card">
           <div class="workspace-header-top">
-            <div>
+            <div class="workspace-header-copy">
+              <div class="workspace-status-badges workspace-status-badges-inline">
+                ${statusBadges.join("")}
+              </div>
               <h2><a class="pr-title-link" href="${escapeHtml(safeExternalUrl(pr.url))}" target="_blank" rel="noreferrer">${escapeHtml(pr.title)} <span class="octicon external-link-icon">${iconSvg.external}</span></a></h2>
               <p class="workspace-header-subline">
                 <strong>${escapeHtml(pr.author)}</strong> opened this in <strong>${escapeHtml(pr.repo)}</strong> and last updated it ${escapeHtml(formatLastActivity(pr.updatedAt, pr.idleDays))}
               </p>
+              ${details.body?.trim() ? `<details class="workspace-description" open>
+                <summary>Description</summary>
+                <div class="workspace-description-body">${renderMarkdown(details.body)}</div>
+              </details>` : ""}
             </div>
             <div class="workspace-header-actions">
-              ${(() => {
-                const pendingCount = getPendingReview(details.repoFullName, details.pullNumber).comments.length;
-                return `<button class="toolbar-chip review-action-toggle" type="button" data-review-open>
-                  <span class="octicon">${iconSvg.review}</span>
-                  <span>Review</span>
-                  ${pendingCount ? `<span class="review-action-count">${pendingCount}</span>` : ""}
-                </button>
-                ${mergeConfig.visible ? `<button class="toolbar-chip workspace-action-button workspace-action-merge" type="button" data-merge-pr${mergeConfig.enabled && !actionState.inFlight ? "" : " disabled"}>
-                  <span>${escapeHtml(mergeConfig.label)}</span>
-                </button>` : ""}
-                ${closeConfig.visible ? `<button class="toolbar-chip workspace-action-button workspace-action-close" type="button" data-close-pr${closeConfig.enabled && !actionState.inFlight ? "" : " disabled"}>
-                  <span>Close</span>
-                </button>` : ""}`;
-              })()}
+            ${(() => {
+              const pendingCount = getPendingReview(details.repoFullName, details.pullNumber).comments.length;
+              return `<div class="workspace-action-stack">
+                ${(updateBranchConfig.visible || mergeConfig.visible) ? `<div class="workspace-action-rail workspace-action-rail-primary">
+                  ${updateBranchConfig.visible ? `<button class="toolbar-chip workspace-action-button workspace-action-update" type="button" data-update-branch${updateBranchConfig.enabled && !actionState.inFlight ? "" : " disabled"}>
+                    <span>Update branch</span>
+                  </button>` : ""}
+                  ${!updateBranchConfig.visible && mergeConfig.visible ? `<button class="toolbar-chip workspace-action-button workspace-action-merge" type="button" data-merge-pr${mergeConfig.enabled && !actionState.inFlight ? "" : " disabled"}>
+                    <span>${escapeHtml(mergeConfig.label)}</span>
+                    ${mergeConfig.adminOnly ? '<span class="workspace-action-badge">Admin only</span>' : ""}
+                  </button>` : ""}
+                </div>` : ""}
+                <div class="workspace-action-rail workspace-action-rail-secondary">
+                  <button class="toolbar-chip review-action-toggle" type="button" data-review-open>
+                    <span class="octicon">${iconSvg.review}</span>
+                    <span>Review</span>
+                    ${pendingCount ? `<span class="review-action-count">${pendingCount}</span>` : ""}
+                  </button>
+                  ${closeConfig.visible ? `<button class="toolbar-chip workspace-action-button workspace-action-close" type="button" data-close-pr${closeConfig.enabled && !actionState.inFlight ? "" : " disabled"}>
+                    <span class="octicon">${iconSvg.close}</span>
+                    <span>Close</span>
+                  </button>` : ""}
+                </div>
+              </div>`;
+            })()}
+              ${readinessMessage ? `<p class="workspace-readiness tone-${escapeHtml(readinessMessage.tone)} workspace-readiness-inline">${escapeHtml(readinessMessage.message)}</p>` : ""}
             </div>
           </div>
           ${actionState.message ? `<p class="workspace-action-status tone-${escapeHtml(actionState.tone)}">${escapeHtml(actionState.message)}</p>` : ""}
-          <div class="workspace-header-meta">
-            ${renderStateBadge(lifecycle)}
-            ${renderStateBadge(review)}
-            ${renderStateBadge(checks)}
-            <span class="workspace-meta-text"><span class="octicon">${iconSvg.comment}</span>${pr.commentCount} ${pr.commentCount === 1 ? "comment" : "comments"}</span>
-          </div>
-          <div class="workspace-tabs" role="tablist" aria-label="Pull request views">
-            <button class="workspace-tab${workspaceTab === "files" ? " active" : ""}" type="button" role="tab" aria-selected="${workspaceTab === "files" ? "true" : "false"}" data-workspace-tab="files">Files changed</button>
-            <button class="workspace-tab${workspaceTab === "conversation" ? " active" : ""}" type="button" role="tab" aria-selected="${workspaceTab === "conversation" ? "true" : "false"}" data-workspace-tab="conversation">Conversation</button>
-          </div>
         </section>
-        ${workspaceTab === "files" ? `<div class="diff-layout">
+        <div class="diff-layout">
           <section class="workspace-card file-nav-card">
-            <div class="workspace-card-header">
-              <h3>Files</h3>
-              <p>${details.files.length}${details.truncatedFiles ? " of 25 shown" : ""}</p>
+            <div class="workspace-card-header workspace-sidebar-header">
+              <div class="workspace-view-toggle workspace-view-toggle-sidebar" role="tablist" aria-label="Pull request views">
+                <button class="workspace-view-toggle-button${workspaceTab === "files" ? " active" : ""}" type="button" role="tab" aria-selected="${workspaceTab === "files" ? "true" : "false"}" data-workspace-tab="files">
+                  <span class="octicon">${iconSvg.code}</span>
+                  <span>Files</span>
+                </button>
+                <button class="workspace-view-toggle-button${workspaceTab === "conversation" ? " active" : ""}" type="button" role="tab" aria-selected="${workspaceTab === "conversation" ? "true" : "false"}" data-workspace-tab="conversation">
+                  <span class="octicon">${iconSvg.comment}</span>
+                  <span>Activity</span>
+                  <span class="workspace-tab-count">${conversationCount}</span>
+                </button>
+              </div>
+              <h3 class="workspace-sidebar-title">${workspaceTab === "files" ? "Files changed" : "Activity"}</h3>
+              <p class="workspace-sidebar-count">${workspaceTab === "files"
+                ? `${details.files.length}${details.truncatedFiles ? " of 25 shown" : ""}`
+                : `${conversationItemsList.length} items`}</p>
             </div>
-            <div class="file-nav-list">${renderFileList(details, activeFileName)}</div>
+            <div class="file-nav-list">${workspaceTab === "files"
+              ? renderFileList(details, activeFileName)
+              : renderConversationList(conversationItemsList, activeConversationId)}</div>
           </section>
           <div class="diff-card-list">
-            ${details.files.length
-              ? renderDiffSections(details)
-              : '<div class="empty-state"><h3>No previewable files.</h3><p>Select a pull request with changed files to start reviewing.</p></div>'}
+            ${workspaceTab === "files"
+              ? (details.files.length
+                ? renderDiffSections(details)
+                : '<div class="empty-state"><h3>No previewable files.</h3><p>Select a pull request with changed files to start reviewing.</p></div>')
+              : renderConversation(details)}
           </div>
-        </div>` : renderConversation(details)}
+        </div>
       </div>
       ${renderReviewPanel(pr, details)}
+      ${renderCloseConfirm(details)}
+      ${renderAdminMergeConfirm(details)}
     </div>`;
   }
 
@@ -1228,6 +1462,17 @@
     const activeFileName = state.activeFileByPr.get(detailsKey(pr.repoFullName, pr.number));
     workspaceNode.querySelectorAll("[data-select-file]").forEach((node) => {
       node.classList.toggle("selected", node.getAttribute("data-file-name") === activeFileName);
+    });
+  }
+
+  function syncActiveConversationNav() {
+    const pr = selectedPr();
+    if (!pr) {
+      return;
+    }
+    const activeConversationId = state.activeConversationByPr.get(detailsKey(pr.repoFullName, pr.number));
+    workspaceNode.querySelectorAll("[data-select-conversation]").forEach((node) => {
+      node.classList.toggle("selected", node.getAttribute("data-conversation-id") === activeConversationId);
     });
   }
 
@@ -1272,6 +1517,61 @@
     syncActiveFileNav();
   }
 
+  function updateActiveConversationFromScroll() {
+    const pr = selectedPr();
+    const details = selectedDetails();
+    if (!pr || !details) {
+      return;
+    }
+
+    const sections = [...workspaceNode.querySelectorAll("[data-conversation-section]")];
+    if (!sections.length) {
+      return;
+    }
+
+    const targetOffset = 140;
+    let bestSection = sections[0];
+    let bestScore = Infinity;
+
+    for (const section of sections) {
+      const rect = section.getBoundingClientRect();
+      const score = rect.top <= targetOffset
+        ? Math.abs(targetOffset - rect.top)
+        : Math.abs(rect.top - targetOffset) + 200;
+      if (score < bestScore) {
+        bestSection = section;
+        bestScore = score;
+      }
+    }
+
+    const conversationId = bestSection.getAttribute("data-conversation-id");
+    if (!conversationId) {
+      return;
+    }
+
+    const key = detailsKey(pr.repoFullName, pr.number);
+    if (state.activeConversationByPr.get(key) === conversationId) {
+      return;
+    }
+
+    state.activeConversationByPr.set(key, conversationId);
+    syncActiveConversationNav();
+  }
+
+  function updateActiveNavigatorFromScroll() {
+    const pr = selectedPr();
+    if (!pr) {
+      return;
+    }
+
+    if (activeWorkspaceTab(pr.repoFullName, pr.number) === "conversation") {
+      updateActiveConversationFromScroll();
+      return;
+    }
+
+    updateActiveFileFromScroll();
+  }
+
   async function loadSelectedDetails() {
     const pr = selectedPr();
     if (!pr) {
@@ -1300,6 +1600,10 @@
       if (!state.activeFileByPr.has(key) && details.files[0]) {
         state.activeFileByPr.set(key, details.files[0].filename);
       }
+      const items = conversationItems(details);
+      if (!state.activeConversationByPr.has(key) && items[0]) {
+        state.activeConversationByPr.set(key, items[0].id);
+      }
       renderAll();
     } catch (error) {
       workspaceNode.innerHTML = `<div class="empty-state workspace-empty"><h2>${escapeHtml(pr.title)}</h2><p>${escapeHtml(error.message)}</p></div>`;
@@ -1311,7 +1615,7 @@
     renderQueue();
     renderWorkspace();
     updateFilterSummary();
-    syncQueueCollapsedUi();
+    syncQueueModeUi();
     syncAdvancedFilterUi();
     syncRefreshTelemetryUi();
 
@@ -1367,24 +1671,133 @@
     }
   }
 
+  function sleep(ms) {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
+  }
+
+  async function fetchPullRequestDetails(repoFullName, pullNumber, options = {}) {
+    const params = new URLSearchParams({
+      repo: repoFullName,
+      number: String(pullNumber)
+    });
+    if (options.fresh) {
+      params.set("fresh", "1");
+    }
+    const response = await fetch(`/api/pull-request-details?${params.toString()}`);
+    const details = await response.json();
+    if (!response.ok) {
+      throw new Error(details.error || "Failed to load details.");
+    }
+    return details;
+  }
+
+  function applyPullRequestDetails(details) {
+    const key = detailsKey(details.repoFullName, details.pullNumber);
+    state.detailsCache.set(key, details);
+    state.dashboard.pullRequests = state.dashboard.pullRequests.map((item) =>
+      detailsKey(item.repoFullName, item.number) === key
+        ? { ...item, ...details }
+        : item
+    );
+    renderAll();
+  }
+
+  async function refreshSelectedPullRequestDetails(options = {}) {
+    const pr = selectedPr();
+    if (!pr) {
+      return null;
+    }
+
+    const details = await fetchPullRequestDetails(pr.repoFullName, pr.number, options);
+    applyPullRequestDetails(details);
+    return details;
+  }
+
+  async function awaitBranchUpdate(details) {
+    const key = detailsKey(details.repoFullName, details.pullNumber);
+    const maxAttempts = 14;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      await sleep(attempt === 0 ? 1500 : 2500);
+
+      try {
+        const nextDetails = await fetchPullRequestDetails(details.repoFullName, details.pullNumber, { fresh: true });
+        applyPullRequestDetails(nextDetails);
+        const mergeabilitySettled =
+          nextDetails.mergeable !== null &&
+          !["behind", "unknown"].includes(String(nextDetails.mergeableState || "unknown"));
+
+        if ((nextDetails.commitId !== details.commitId || nextDetails.mergeableState !== "behind") && mergeabilitySettled) {
+          state.prActionState.set(key, {
+            inFlight: false,
+            message: "Branch updated.",
+            tone: "success"
+          });
+          renderWorkspace();
+          return;
+        }
+
+        state.prActionState.set(key, {
+          inFlight: true,
+          message: "Waiting for GitHub to recalculate mergeability...",
+          tone: "neutral"
+        });
+        renderWorkspace();
+      } catch (error) {
+        if (attempt === maxAttempts - 1) {
+          state.prActionState.set(key, {
+            inFlight: false,
+            message: error.message,
+            tone: "danger"
+          });
+          renderWorkspace();
+          return;
+        }
+      }
+    }
+
+    state.prActionState.set(key, {
+      inFlight: false,
+      message: "Branch update requested. GitHub is still processing it.",
+      tone: "neutral"
+    });
+    renderWorkspace();
+  }
+
   async function submitPullRequestAction(details, action) {
     const key = detailsKey(details.repoFullName, details.pullNumber);
+    const actionMessages = {
+      merge: "Merging pull request...",
+      close: "Closing pull request...",
+      update: "Updating branch..."
+    };
+    const successMessages = {
+      merge: "Pull request merged.",
+      close: "Pull request closed.",
+      update: "Branch update requested."
+    };
+    const actionPaths = {
+      merge: "/api/pull-request-merge",
+      close: "/api/pull-request-close",
+      update: "/api/pull-request-update-branch"
+    };
     state.prActionState.set(key, {
       inFlight: true,
-      message: action === "merge" ? "Merging pull request..." : "Closing pull request...",
+      message: actionMessages[action] || "Working...",
       tone: "neutral"
     });
     renderWorkspace();
 
     try {
-      const response = await fetch(action === "merge" ? "/api/pull-request-merge" : "/api/pull-request-close", {
+      const response = await fetch(actionPaths[action], {
         method: "POST",
         headers: csrfHeaders({
           "Content-Type": "application/json"
         }),
         body: JSON.stringify({
           repo: details.repoFullName,
-          number: details.pullNumber
+          number: details.pullNumber,
+          mergeMethod: action === "merge" ? details.preferredMergeMethod || null : undefined
         })
       });
       const result = await response.json();
@@ -1392,12 +1805,27 @@
         throw new Error(result.error || `Failed to ${action} pull request.`);
       }
 
+      if (action === "update") {
+        state.prActionState.set(key, {
+          inFlight: true,
+          message: "Updating branch on GitHub...",
+          tone: "neutral"
+        });
+        state.reviewPanelOpen = false;
+        state.detailsCache.delete(key);
+        await refreshDashboard(state.dashboard.selectedOrg || "all");
+        await awaitBranchUpdate(details);
+        return;
+      }
+
       state.prActionState.set(key, {
         inFlight: false,
-        message: action === "merge" ? "Pull request merged." : "Pull request closed.",
-        tone: action === "merge" ? "success" : "danger"
+        message: successMessages[action] || "Done.",
+        tone: action === "merge" ? "success" : action === "close" ? "danger" : "neutral"
       });
       state.reviewPanelOpen = false;
+      state.closeConfirmOpen = false;
+      state.adminMergeConfirmOpen = false;
       state.detailsCache.delete(key);
       await refreshDashboard(state.dashboard.selectedOrg || "all");
     } catch (error) {
@@ -1441,6 +1869,8 @@
 
     state.selectedKey = detailsKey(button.getAttribute("data-repo-full-name"), Number(button.getAttribute("data-pr-number")));
     state.reviewPanelOpen = false;
+    state.closeConfirmOpen = false;
+    state.adminMergeConfirmOpen = false;
     renderAll();
   });
 
@@ -1469,10 +1899,30 @@
       return;
     }
 
+    const closeConfirmCancel = event.target.closest("[data-close-confirm-cancel]");
+    if (closeConfirmCancel) {
+      state.closeConfirmOpen = false;
+      renderWorkspace();
+      return;
+    }
+
+    const adminMergeConfirmCancel = event.target.closest("[data-admin-merge-confirm-cancel]");
+    if (adminMergeConfirmCancel) {
+      state.adminMergeConfirmOpen = false;
+      renderWorkspace();
+      return;
+    }
+
     const mergeButton = event.target.closest("[data-merge-pr]");
     if (mergeButton) {
       const details = selectedDetails();
       if (details) {
+        const mergeConfig = mergeButtonConfig(details);
+        if (mergeConfig.adminOnly) {
+          state.adminMergeConfirmOpen = true;
+          renderWorkspace();
+          return;
+        }
         submitPullRequestAction(details, "merge");
       }
       return;
@@ -1480,6 +1930,13 @@
 
     const closeButton = event.target.closest("[data-close-pr]");
     if (closeButton) {
+      state.closeConfirmOpen = true;
+      renderWorkspace();
+      return;
+    }
+
+    const closeConfirmAccept = event.target.closest("[data-close-confirm-accept]");
+    if (closeConfirmAccept) {
       const details = selectedDetails();
       if (details) {
         submitPullRequestAction(details, "close");
@@ -1487,14 +1944,36 @@
       return;
     }
 
-    const workspaceTabButton = event.target.closest("[data-workspace-tab]");
+    const adminMergeConfirmAccept = event.target.closest("[data-admin-merge-confirm-accept]");
+    if (adminMergeConfirmAccept) {
+      const details = selectedDetails();
+      if (details) {
+        submitPullRequestAction(details, "merge");
+      }
+      return;
+    }
+
+    const updateBranchButton = event.target.closest("[data-update-branch]");
+    if (updateBranchButton) {
+      const details = selectedDetails();
+      if (details) {
+        submitPullRequestAction(details, "update");
+      }
+      return;
+    }
+
+      const workspaceTabButton = event.target.closest("[data-workspace-tab]");
     if (workspaceTabButton) {
       const pr = selectedPr();
       if (!pr) {
         return;
       }
-      state.activeWorkspaceTabByPr.set(detailsKey(pr.repoFullName, pr.number), workspaceTabButton.getAttribute("data-workspace-tab"));
+      const nextTab = workspaceTabButton.getAttribute("data-workspace-tab");
+      state.activeWorkspaceTabByPr.set(detailsKey(pr.repoFullName, pr.number), nextTab);
       renderWorkspace();
+      if (nextTab === "conversation") {
+        refreshSelectedPullRequestDetails({ fresh: true }).catch(() => {});
+      }
       return;
     }
 
@@ -1508,6 +1987,20 @@
       state.activeFileByPr.set(detailsKey(pr.repoFullName, pr.number), fileName);
       syncActiveFileNav();
       const section = workspaceNode.querySelector(`[data-file-section][data-file-name="${CSS.escape(fileName)}"]`);
+      section?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+
+    const conversationButton = event.target.closest("[data-select-conversation]");
+    if (conversationButton) {
+      const pr = selectedPr();
+      if (!pr) {
+        return;
+      }
+      const conversationId = conversationButton.getAttribute("data-conversation-id");
+      state.activeConversationByPr.set(detailsKey(pr.repoFullName, pr.number), conversationId);
+      syncActiveConversationNav();
+      const section = workspaceNode.querySelector(`[data-conversation-section][data-conversation-id="${CSS.escape(conversationId)}"]`);
       section?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
@@ -1583,16 +2076,22 @@
     }
   });
 
-  window.addEventListener("scroll", updateActiveFileFromScroll, { passive: true });
+  window.addEventListener("scroll", updateActiveNavigatorFromScroll, { passive: true });
 
   queueStripNode?.addEventListener("click", (event) => {
     const toggle = event.target.closest("[data-queue-toggle]");
-    if (!toggle || event.target.closest("[data-filter-menu-toggle]")) {
+    if (toggle && !event.target.closest("[data-filter-menu-toggle]")) {
+      state.queueMode = state.queueMode === "expanded" ? "compact" : "expanded";
+      renderAll();
       return;
     }
 
-    state.queueCollapsed = !state.queueCollapsed;
-    syncQueueCollapsedUi();
+    const loadMore = event.target.closest("[data-queue-load-more]");
+    if (loadMore) {
+      state.queueVisibleCount += QUEUE_PAGE_SIZE;
+      renderQueue();
+      syncQueueModeUi();
+    }
   });
 
   workspaceNode.addEventListener("click", (event) => {
@@ -1686,7 +2185,7 @@
           });
         }
 
-        renderWorkspace();
+        await refreshSelectedPullRequestDetails({ fresh: true });
       } catch (error) {
         if (statusNode) {
           statusNode.textContent = error.message;
@@ -1753,7 +2252,7 @@
       }
 
       resetPendingReview(repo, number);
-      renderWorkspace();
+      await refreshSelectedPullRequestDetails({ fresh: true });
 
       const nextStatusNode = workspaceNode.querySelector("[data-review-status]");
       if (nextStatusNode) {
