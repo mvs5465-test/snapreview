@@ -544,15 +544,15 @@ function shell({ title, content, data }) {
           </div>
           <div class="header-refresh">
             <div class="header-refresh-shell">
-              <button class="theme-toggle header-refresh-toggle" type="button" data-refresh-menu-toggle aria-expanded="false" aria-haspopup="true">
+              <button class="theme-toggle header-refresh-toggle" type="button" data-refresh-menu-toggle aria-expanded="false" aria-haspopup="dialog" aria-controls="refresh-settings-menu">
                 <span class="header-refresh-gear" aria-hidden="true">⚙</span>
                 <span>Refresh settings</span>
                 <span class="header-refresh-chevron" aria-hidden="true">▾</span>
               </button>
-              <div class="header-refresh-menu" data-refresh-menu hidden>
+              <div class="header-refresh-menu" id="refresh-settings-menu" data-refresh-menu role="dialog" aria-modal="false" aria-labelledby="refresh-settings-menu-title" aria-describedby="refresh-settings-menu-subtitle" tabindex="-1" hidden>
                 <div class="header-refresh-menu-copy">
-                  <p class="header-refresh-menu-title">Refresh settings</p>
-                  <p class="header-refresh-menu-subtitle">Tune queue updates without leaving the page.</p>
+                  <p class="header-refresh-menu-title" id="refresh-settings-menu-title">Refresh settings</p>
+                  <p class="header-refresh-menu-subtitle" id="refresh-settings-menu-subtitle">Tune queue updates without leaving the page.</p>
                 </div>
                 <button class="header-refresh-action" type="button" data-refresh-now>
                   <span aria-hidden="true">↻</span>
@@ -631,12 +631,12 @@ function renderPullRequests(data) {
                 <div class="queue-search-row">
                   <input class="toolbar-input toolbar-search-inline" type="search" placeholder="Search by title, description, repo, author, or branch" data-filter-search />
                   <div class="filter-menu-shell">
-                    <button class="toolbar-chip filter-menu-toggle" type="button" data-filter-menu-toggle aria-expanded="false" aria-haspopup="true">
+                    <button class="toolbar-chip filter-menu-toggle" type="button" data-filter-menu-toggle aria-expanded="false" aria-haspopup="dialog" aria-controls="filter-menu-panel">
                       Filters
                     </button>
-                    <div class="filter-menu" data-filter-menu hidden>
+                    <div class="filter-menu" id="filter-menu-panel" data-filter-menu role="dialog" aria-modal="false" aria-labelledby="filter-menu-title" tabindex="-1" hidden>
                       <section class="filter-section">
-                        <h3>Organization</h3>
+                        <h3 id="filter-menu-title">Organization</h3>
                         <div class="filter-options" data-filter-org-options>
                           ${orgOptions}
                         </div>
