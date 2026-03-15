@@ -159,8 +159,8 @@ The Docker container starts the app in a way that skips the observability/tracin
 *Status: Confirmed issue (found in code)*
 
 **TEST-006 — Token permission checks can be silently skipped**
-If GitHub doesn't return permission scope headers (which can happen with certain token types), the app's scope check passes automatically. GitHub's API still enforces permissions, but it's a false sense of security at the app layer.
-*Status: Not yet tested*
+This is fixed. If GitHub does not return the scope header, SnapReview now treats the token as having no write scopes, logs a warning, and rejects the action instead of letting the app-side check pass.
+*Status: Mitigated — 2026-03-14*
 
 **TEST-008 — Memory could fill up with enough requests** ✓ FIXED
 The app cache now has a size limit, so old entries get evicted instead of letting memory grow without bound. There are unit tests covering both eviction order and expired-entry cleanup.
