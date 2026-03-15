@@ -32,9 +32,18 @@ import {
 import { buildAuthorizationDiagnostics } from "./authz-diagnostics.js";
 import { auditLog, logger, requestLogger } from "./logger.js";
 import { applyClientSessionState } from "./client-state.js";
+import { isMetricsRequestAuthorized } from "./metrics-auth.js";
 import { metricsContentType, metricsMiddleware, recordClientPerformanceMilestone, renderMetrics } from "./metrics.js";
-import { getPreauthConfig, hasPreauthIdentity, isPreauthBypassPath, isPreauthGroupAllowed, readPreauthIdentity } from "./preauth.js";
+import {
+  getPreauthConfig,
+  hasPreauthIdentity,
+  hasTrustedProxyProof,
+  isPreauthBypassPath,
+  isPreauthGroupAllowed,
+  readPreauthIdentity
+} from "./preauth.js";
 import { mutationAuthorizationError } from "./pull-request-auth.js";
+import { coercePullNumber, isValidPullNumber } from "./pull-number.js";
 import { attachCsrfToken, helmetMiddleware, loginRateLimiter, requireCsrf, requireTrustedOrigin, telemetryRateLimiter, writeRateLimiter } from "./security.js";
 import { configureSession, regenerateSession, saveSession } from "./session.js";
 
@@ -53,6 +62,12 @@ const preauth = getPreauthConfig();
 
 if (!org) {
   throw new Error("Missing GITHUB_ORG environment variable.");
+}
+
+if (!allowedGithubRepositories.size) {
+  logger.warn({
+    allowedGithubOrgs: [...allowedGithubOrgs]
+  }, "ALLOWED_GITHUB_REPOSITORIES is empty; SnapReview will allow all repositories in the configured allowed orgs");
 }
 
 app.disable("x-powered-by");
@@ -127,6 +142,10 @@ function safeExternalUrl(value, fallback = "#") {
   }
 
   return fallback;
+}
+
+function renderGenericErrorPage(message = "An unexpected error occurred. Please try again.") {
+  return `<!DOCTYPE html><html><body><p>${esc(message)}</p></body></html>`;
 }
 
 function formatRelativeDays(days) {
@@ -302,6 +321,15 @@ function denyPreauth(req, res) {
 function requirePreauth(req, res, next) {
   if (!preauth.enabled || isPreauthBypassPath(req.path)) {
     next();
+    return;
+  }
+
+  if (!hasTrustedProxyProof(req.headers, preauth)) {
+    auditLog(req, "access_denied", {
+      reason: "invalid_preauth_proxy_secret",
+      preauthMode: preauth.mode
+    }, "failure");
+    denyPreauth(req, res);
     return;
   }
 
@@ -722,7 +750,7 @@ async function loadData(req, res) {
     });
   } catch (error) {
     req.log.error({ err: error }, "failed to load dashboard data");
-    res.status(500).send(`<!DOCTYPE html><html><body><pre>${esc(error.stack || error.message)}</pre></body></html>`);
+    res.status(500).send(renderGenericErrorPage());
     return null;
   }
 }
@@ -880,7 +908,7 @@ app.get("/api/dashboard", requireAuth, attachCsrfToken, async (req, res) => {
 
 app.get("/api/pull-request-details", requireAuth, async (req, res) => {
   const repoFullName = req.query.repo;
-  const pullNumber = Number(req.query.number);
+  const pullNumber = coercePullNumber(req.query.number);
   const fresh = req.query.fresh === "1";
 
   if (!repoFullName || !pullNumber) {
@@ -904,7 +932,7 @@ app.get("/api/pull-request-details", requireAuth, async (req, res) => {
 
 app.get("/api/pull-request-summary", requireAuth, async (req, res) => {
   const repoFullName = req.query.repo;
-  const pullNumber = Number(req.query.number);
+  const pullNumber = coercePullNumber(req.query.number);
   const fresh = req.query.fresh === "1";
 
   if (!repoFullName || !pullNumber) {
@@ -928,7 +956,7 @@ app.get("/api/pull-request-summary", requireAuth, async (req, res) => {
 
 app.get("/api/pull-request-files", requireAuth, async (req, res) => {
   const repoFullName = req.query.repo;
-  const pullNumber = Number(req.query.number);
+  const pullNumber = coercePullNumber(req.query.number);
   const fresh = req.query.fresh === "1";
 
   if (!repoFullName || !pullNumber) {
@@ -952,7 +980,7 @@ app.get("/api/pull-request-files", requireAuth, async (req, res) => {
 
 app.get("/api/pull-request-activity", requireAuth, async (req, res) => {
   const repoFullName = req.query.repo;
-  const pullNumber = Number(req.query.number);
+  const pullNumber = coercePullNumber(req.query.number);
   const fresh = req.query.fresh === "1";
 
   if (!repoFullName || !pullNumber) {
@@ -1047,7 +1075,7 @@ app.post("/api/pull-request-metadata", requireAuth, writeRateLimiter, requireTru
 
 app.post("/api/pull-request-review", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
   const { repo, number, action, body, comments } = req.body || {};
-  const pullNumber = Number(number);
+  const pullNumber = coercePullNumber(number);
   const allowedActions = new Set(["APPROVE", "REQUEST_CHANGES", "COMMENT"]);
   const normalizedComments = Array.isArray(comments)
     ? comments
@@ -1140,7 +1168,7 @@ app.post("/api/pull-request-review", requireAuth, writeRateLimiter, requireTrust
 
 app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
   const { repo, number, body, commitId, path, position, line, side } = req.body || {};
-  const pullNumber = Number(number);
+  const pullNumber = coercePullNumber(number);
   const diffPosition = Number(position);
   const targetLine = Number(line);
   const normalizedBody = String(body || "").trim();
@@ -1154,7 +1182,7 @@ app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requ
     !normalizedBody ||
     !commitId ||
     !path ||
-    (!hasPosition && (!targetLine || !allowedSides.has(normalizedSide)))
+    (!hasPosition && (!isValidPullNumber(targetLine) || !allowedSides.has(normalizedSide)))
   ) {
     res.status(400).json({ error: "Invalid inline comment payload." });
     return;
@@ -1235,7 +1263,7 @@ app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requ
 
 app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
   const { repo, number, mergeMethod } = req.body || {};
-  const pullNumber = Number(number);
+  const pullNumber = coercePullNumber(number);
 
   if (!repo || !pullNumber) {
     res.status(400).json({ error: "Invalid merge request payload." });
@@ -1297,7 +1325,7 @@ app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTruste
 
 app.post("/api/pull-request-update-branch", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
   const { repo, number, expectedHeadSha } = req.body || {};
-  const pullNumber = Number(number);
+  const pullNumber = coercePullNumber(number);
 
   if (!repo || !pullNumber) {
     res.status(400).json({ error: "Invalid update branch request payload." });
@@ -1364,7 +1392,7 @@ app.post("/api/pull-request-update-branch", requireAuth, writeRateLimiter, requi
 
 app.post("/api/pull-request-close", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
   const { repo, number } = req.body || {};
-  const pullNumber = Number(number);
+  const pullNumber = coercePullNumber(number);
 
   if (!repo || !pullNumber) {
     res.status(400).json({ error: "Invalid close request payload." });
@@ -1425,6 +1453,10 @@ app.post("/api/pull-request-close", requireAuth, writeRateLimiter, requireTruste
 });
 
 app.get("/metrics", async (req, res) => {
+  if (!isMetricsRequestAuthorized(req.headers.authorization)) {
+    return res.status(401).send("Unauthorized");
+  }
+
   res.setHeader("Content-Type", metricsContentType());
   res.send(await renderMetrics());
 });
@@ -1441,10 +1473,25 @@ app.get("/readyz", (req, res) => {
 app.get("/healthz", (req, res) => {
   const ready = readinessHealth();
   res.status(ready.ok ? 200 : 503).json({
-    ...basicHealth(),
-    ready: ready.ok,
-    checks: ready.checks
+    status: ready.ok ? "ok" : "error",
+    version: appVersion
   });
+});
+
+app.use((error, req, res, next) => {
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+
+  if (error?.type === "entity.parse.failed") {
+    req.log?.warn({ err: error }, "request body parse failed");
+    res.status(400).json({ error: "Bad request" });
+    return;
+  }
+
+  req.log?.error({ err: error }, "unhandled request error");
+  res.status(500).json({ error: "Internal server error" });
 });
 
 app.listen(port, () => {
