@@ -351,39 +351,22 @@
   }
 
   function mergeButtonConfig(details) {
-    const viewerPermissions = details.viewerPermissions || {};
-    const mergeableState = String(details.mergeableState || "unknown");
+    const authorization = details.actionAuthorization?.merge || {};
     const preferredMergeMethod = String(details.preferredMergeMethod || "");
-    const adminOnlyStates = new Set(["blocked", "behind", "unstable", "has_hooks"]);
-    const visible = details.state === "open" && !details.merged;
-    const standardMergeEnabled = Boolean(
-      visible &&
-      !details.draft &&
-      details.mergeable === true &&
-      mergeableState === "clean"
-    );
-    const adminMergeEnabled = Boolean(
-      viewerPermissions.admin &&
-      visible &&
-      !details.draft &&
-      details.mergeable === true &&
-      adminOnlyStates.has(mergeableState)
-    );
 
     return {
-      visible,
-      enabled: (standardMergeEnabled || adminMergeEnabled) && Boolean(preferredMergeMethod),
+      visible: Boolean(authorization.visible),
+      enabled: Boolean(authorization.enabled) && Boolean(preferredMergeMethod),
       label: humanizeMergeMethod(preferredMergeMethod || "merge"),
-      adminOnly: adminMergeEnabled
+      adminOnly: Boolean(authorization.adminOnly)
     };
   }
 
   function updateBranchButtonConfig(details) {
-    const viewerPermissions = details.viewerPermissions || {};
-    const visible = details.state === "open" && !details.merged && String(details.mergeableState || "unknown") === "behind";
+    const authorization = details.actionAuthorization?.update || {};
     return {
-      visible,
-      enabled: visible && Boolean(viewerPermissions.canWrite)
+      visible: Boolean(authorization.visible),
+      enabled: Boolean(authorization.enabled)
     };
   }
 
@@ -453,10 +436,10 @@
   }
 
   function closeButtonConfig(details) {
-    const visible = details.state === "open" && !details.merged;
+    const authorization = details.actionAuthorization?.close || {};
     return {
-      visible,
-      enabled: visible
+      visible: Boolean(authorization.visible),
+      enabled: Boolean(authorization.enabled)
     };
   }
 

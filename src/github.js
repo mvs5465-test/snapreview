@@ -5,6 +5,7 @@ import { context, SpanStatusCode, trace } from "@opentelemetry/api";
 import { TtlCache } from "./cache.js";
 import { recordGithubOperation } from "./metrics.js";
 import { isValidPullNumber } from "./pull-number.js";
+import { getActionAuthorization } from "./pull-request-auth.js";
 
 const DASHBOARD_TTL_MS = Number(process.env.CACHE_TTL_MS || 2 * 60 * 1000);
 const DASHBOARD_CACHE_MAX_SIZE = Number(process.env.CACHE_MAX_SIZE || 1000);
@@ -231,6 +232,20 @@ function summarizeLightweightPr(issue) {
     ageDays: daysBetween(issue.created_at),
     idleDays: daysBetween(issue.updated_at),
     commentCount: issue.comments || 0
+  };
+}
+
+function buildActionAuthorizationContext(pull, repoSettings, tokenScopes) {
+  return {
+    state: pull.data.state || "open",
+    merged: Boolean(pull.data.merged),
+    draft: Boolean(pull.data.draft),
+    repoPrivate: Boolean(pull.data.base.repo?.private),
+    mergeable: pull.data.mergeable,
+    mergeableState: pull.data.mergeable_state || "unknown",
+    viewerPermissions: repoSettings.viewerPermissions,
+    preferredMergeMethod: repoSettings.preferredMergeMethod,
+    tokenScopes
   };
 }
 
@@ -627,6 +642,7 @@ export async function getPullRequestSummary(org, repoFullName, pullNumber, authT
       ]);
 
       const reviewState = summarizeReviewState(pull.data, reviews);
+      const tokenScopes = summarizeTokenScopes(pull.headers);
       let checksState = combinedStatus && checkRuns
         ? summarizeChecks(combinedStatus.data.state, checkRuns.data.check_runs)
         : "none";
@@ -666,6 +682,7 @@ export async function getPullRequestSummary(org, repoFullName, pullNumber, authT
         viewerPermissions: repoSettings.viewerPermissions,
         availableMergeMethods: repoSettings.availableMergeMethods,
         preferredMergeMethod: repoSettings.preferredMergeMethod,
+        actionAuthorization: getActionAuthorization(buildActionAuthorizationContext(pull, repoSettings, tokenScopes)),
         changedFiles: pull.data.changed_files || 0,
         summaryLoaded: true,
         filesLoaded: false,
@@ -848,6 +865,7 @@ export async function getPullRequestDetails(org, repoFullName, pullNumber, authT
       ]);
 
       const reviewState = summarizeReviewState(pull.data, reviews);
+      const tokenScopes = summarizeTokenScopes(pull.headers);
       let checksState = combinedStatus && checkRuns
         ? summarizeChecks(combinedStatus.data.state, checkRuns.data.check_runs)
         : "none";
@@ -887,6 +905,7 @@ export async function getPullRequestDetails(org, repoFullName, pullNumber, authT
         viewerPermissions: repoSettings.viewerPermissions,
         availableMergeMethods: repoSettings.availableMergeMethods,
         preferredMergeMethod: repoSettings.preferredMergeMethod,
+        actionAuthorization: getActionAuthorization(buildActionAuthorizationContext(pull, repoSettings, tokenScopes)),
         changedFiles: pull.data.changed_files || files.length,
         files: files.slice(0, 25).map(summarizeFile),
         commits: commits.map(summarizeCommit),
@@ -946,6 +965,8 @@ export async function getPullRequestWriteContext(repoFullName, pullNumber, authT
         getViewerPermissions(octokit, owner, repo)
       ]);
 
+      const tokenScopes = summarizeTokenScopes(response.headers);
+
       return {
         repoFullName,
         pullNumber,
@@ -959,7 +980,8 @@ export async function getPullRequestWriteContext(repoFullName, pullNumber, authT
         viewerPermissions: repoSettings.viewerPermissions,
         availableMergeMethods: repoSettings.availableMergeMethods,
         preferredMergeMethod: repoSettings.preferredMergeMethod,
-        tokenScopes: summarizeTokenScopes(response.headers)
+        tokenScopes,
+        actionAuthorization: getActionAuthorization(buildActionAuthorizationContext(response, repoSettings, tokenScopes))
       };
     }
   );

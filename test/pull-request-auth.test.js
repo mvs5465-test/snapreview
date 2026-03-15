@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { logger } from "../src/logger.js";
-import { hasAnyScope, mutationAuthorizationError, requiredWriteScopes } from "../src/pull-request-auth.js";
+import {
+  getActionAuthorization,
+  hasAnyScope,
+  mutationAuthorizationError,
+  requiredWriteScopes
+} from "../src/pull-request-auth.js";
 
 function baseContext(overrides = {}) {
   return {
@@ -89,6 +94,44 @@ test("close still only requires write permission and valid scope", () => {
   }), "close");
 
   assert.equal(error, null);
+});
+
+test("action authorization disables close when the viewer cannot write", () => {
+  const authorization = getActionAuthorization(baseContext({
+    viewerPermissions: {
+      pull: true,
+      canWrite: false,
+      admin: false
+    }
+  }));
+
+  assert.deepEqual(authorization.close, {
+    visible: true,
+    enabled: false
+  });
+});
+
+test("action authorization disables merge and update when token scopes are missing", () => {
+  const authorization = getActionAuthorization(baseContext({
+    mergeableState: "behind",
+    tokenScopes: undefined
+  }));
+
+  assert.deepEqual(authorization, {
+    merge: {
+      visible: true,
+      enabled: false,
+      adminOnly: false
+    },
+    close: {
+      visible: true,
+      enabled: false
+    },
+    update: {
+      visible: true,
+      enabled: false
+    }
+  });
 });
 
 test("update branch requires the pull request to be behind base", () => {
