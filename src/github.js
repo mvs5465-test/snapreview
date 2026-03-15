@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { context, SpanStatusCode, trace } from "@opentelemetry/api";
 import { TtlCache } from "./cache.js";
 import { recordGithubOperation } from "./metrics.js";
+import { isValidPullNumber } from "./pull-number.js";
 
 const DASHBOARD_TTL_MS = Number(process.env.CACHE_TTL_MS || 2 * 60 * 1000);
 const DASHBOARD_CACHE_MAX_SIZE = Number(process.env.CACHE_MAX_SIZE || 1000);
@@ -910,7 +911,7 @@ export async function getPullRequestMetadataBatch(items, authToken) {
           repoFullName: String(item?.repoFullName || ""),
           pullNumber: Number(item?.pullNumber)
         }))
-        .filter((item) => item.repoFullName && Number.isFinite(item.pullNumber) && item.pullNumber > 0)
+        .filter((item) => item.repoFullName && isValidPullNumber(item.pullNumber))
       : [];
 
     if (!normalizedItems.length) {

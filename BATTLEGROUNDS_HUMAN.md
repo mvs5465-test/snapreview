@@ -170,9 +170,9 @@ The app cache now has a size limit, so old entries get evicted instead of lettin
 The code that renders PR body text is safe right now, but only because of a non-obvious ordering. A future refactor could accidentally break it.
 *Status: Not yet tested — currently safe*
 
-**TEST-015 — What happens with weird pull request numbers?** ✗ PARTIAL VULNERABILITY
-Most garbage input (letters, null, path traversal, zero) is correctly rejected with a 400. But negative numbers (`-1`), floats (`1.5`), and very large integers (`99999999999999`) all pass the app's validation and get sent to the GitHub API, which returns a 404 that comes back as a 500 error. No actual injection is possible since GitHub validates server-side, but it's unnecessary API traffic and a 500 that leaks GitHub's error URL. The fix is a two-line validation change.
-*Status: Confirmed Vulnerable (partial) — 2026-03-14*
+**TEST-015 — What happens with weird pull request numbers?** ✓ FIXED
+We now reject pull request numbers unless they are positive safe integers. That means negative numbers, floats, zero, and oversized integers are stopped locally with a 400 instead of being forwarded to GitHub.
+*Status: Fixed locally with unit coverage — 2026-03-14*
 
 **TEST-016 — CSRF tokens fall back to a known default secret** ✓ SAFE
 The app is running, which proves the required `SESSION_SECRET` is set, which means the hardcoded fallback is unreachable. No action needed at runtime. The code-level fix (make it throw instead of fall back) is still worth doing as future-proofing.
