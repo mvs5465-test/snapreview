@@ -11,6 +11,12 @@
     language: null,
     html: fallbackEscapeHtml(code || "")
   });
+  let buildPullRequestActionPayload = (details, action) => ({
+    repo: details.repoFullName,
+    number: details.pullNumber,
+    mergeMethod: action === "merge" ? details.preferredMergeMethod || null : undefined,
+    expectedHeadSha: action === "update" ? details.commitId || null : undefined
+  });
 
   import("/syntax-highlight.js")
     .then((module) => {
@@ -20,6 +26,15 @@
     })
     .catch(() => {
       // Keep the diff preview functional even if the syntax helper fails to load.
+    });
+  import("/pull-request-action-payload.js")
+    .then((module) => {
+      if (typeof module.buildPullRequestActionPayload === "function") {
+        buildPullRequestActionPayload = module.buildPullRequestActionPayload;
+      }
+    })
+    .catch(() => {
+      // Keep the action workflow functional even if the payload helper fails to load.
     });
 
   const page = document.body.dataset.page;
@@ -2204,11 +2219,7 @@
         headers: csrfHeaders({
           "Content-Type": "application/json"
         }),
-        body: JSON.stringify({
-          repo: details.repoFullName,
-          number: details.pullNumber,
-          mergeMethod: action === "merge" ? details.preferredMergeMethod || null : undefined
-        })
+        body: JSON.stringify(buildPullRequestActionPayload(details, action))
       });
       const result = await response.json();
       if (!response.ok) {
