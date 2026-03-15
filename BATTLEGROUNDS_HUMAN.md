@@ -106,9 +106,9 @@ The new pre-auth feature relies on headers set by a trusted proxy (like oauth2-p
 Confirmed. A single unauthenticated request returns the full metrics page — process memory, CPU usage, restart times, event loop stats. An attacker can use this to profile the server. Fix: add authentication or restrict to internal network only.
 *Status: Confirmed Vulnerable — 2026-03-14*
 
-**TEST-002 — Error messages are too detailed** ✗ VULNERABLE
-Confirmed. Sending a request with a malformed JSON body returns a full Node.js stack trace in the response — including your absolute home directory path (`/Users/matthewschwartz/projects/github/snapreview/`), exact node_modules paths, and line numbers that fingerprint the exact library versions in use. Only reachable with a valid logged-in session, but still leaks meaningful internals. Fix: replace with a generic "bad request" message.
-*Status: Confirmed Vulnerable — 2026-03-14*
+**TEST-002 — Error messages are too detailed** ✓ FIXED
+Fixed. Malformed JSON requests now get a generic `{"error":"Bad request"}` response, and the generic server error path no longer sends stack traces back to the browser. Internal details still get logged server-side where they belong.
+*Status: Mitigated — 2026-03-14*
 
 **TEST-003 — CSRF protection has an off switch** ✓ SAFE (mostly)
 Tested. Evil origins get blocked with "Origin not allowed." Forged or missing CSRF tokens get "CSRF validation failed." Both layers work independently. One nuance: if neither `Origin` nor `Referer` header is present in a request, the origin check passes and only the CSRF token check applies — a request with no origin headers slipped through to payload validation. This is expected behavior but worth knowing. The CSRF token itself is strong (HMAC-signed) so this isn't exploitable without also stealing the token.

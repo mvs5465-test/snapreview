@@ -321,7 +321,7 @@ Prioritized list of known security action items. Add new items when issues are f
 | BACK-006 | Fix `hasAnyScope` to fail closed when `X-OAuth-Scopes` header is absent | `todo` | TEST-006 |
 | BACK-007 | Add `USER node` to Dockerfile | `todo` | TEST-004 |
 | BACK-008 | Fix Dockerfile `CMD` to use `bootstrap.js` | `todo` | TEST-005 |
-| BACK-009 | Replace `error.stack` in 500 responses with a generic message | `todo` ⚠️ confirmed exploitable — stack traces exposed on malformed JSON body | TEST-002 |
+| BACK-009 | Replace `error.stack` in 500 responses with a generic message | `done` ✓ generic 400/500 responses now replace stack traces in client responses | TEST-002 |
 | BACK-010 | Confirm OTel tracing initializes correctly after fixing Dockerfile CMD | `todo` | TEST-005 |
 | BACK-011 | Confirm HTTPS enforced at ingress in Phase 2 deployment | `todo` | TEST-018 |
 | BACK-012 | Validate GitHub OAuth client secret injection path in Phase 2 | `todo` | TEST-019 |
