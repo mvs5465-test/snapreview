@@ -137,7 +137,7 @@ test("trusted origin middleware fails closed when no trusted origins are configu
     assert.equal(nextCalled, false);
     assert.equal(statusCode, 403);
     assert.deepEqual(payload, {
-      error: "Server misconfiguration: no trusted origins defined."
+      error: "Origin validation is not configured."
     });
   } finally {
     if (originalAppBaseUrl == null) {
@@ -152,6 +152,30 @@ test("trusted origin middleware fails closed when no trusted origins are configu
       process.env.ALLOWED_ORIGINS = originalAllowedOrigins;
     }
   }
+});
+
+test("trusted origin middleware rejects writes without origin or referer headers", async () => {
+  await withEnv({
+    APP_BASE_URL: "https://snapreview.example.com",
+    ALLOWED_ORIGINS: ""
+  }, async () => {
+    const response = createJsonResponseRecorder();
+    let nextCalled = false;
+
+    requireTrustedOrigin({
+      get() {
+        return undefined;
+      }
+    }, response, () => {
+      nextCalled = true;
+    });
+
+    assert.equal(nextCalled, false);
+    assert.equal(response.statusCode, 403);
+    assert.deepEqual(response.body, {
+      error: "Origin or referer header is required."
+    });
+  });
 });
 
 test("csrf token attachment throws when no csrf or session secret is configured", () => {
@@ -240,18 +264,21 @@ test("/healthz only exposes status and version", async () => {
   }
 });
 
-test("startup warns when repository allowlist is left empty", async () => {
+test("startup warns when repo allowlist and preauth groups are left open", async () => {
   const port = 8592 + Math.floor(Math.random() * 200);
   const env = {
     ...process.env,
     PORT: String(port),
-    GITHUB_ORG: "engineering",
+    GITHUB_ORG: "test",
     GITHUB_CLIENT_ID: "client-id-for-test",
     GITHUB_CLIENT_SECRET: "client-secret-for-test",
     SESSION_SECRET: "session-secret-for-test",
     APP_BASE_URL: `http://127.0.0.1:${port}`,
     LOG_LEVEL: "warn",
     ALLOWED_GITHUB_USERS: "alice",
+    PREAUTH_MODE: "trusted-header",
+    INGRESS_SHARED_SECRET: "proxy-secret-for-test",
+    PREAUTH_ALLOWED_GROUPS: "",
     ALLOWED_GITHUB_REPOSITORIES: ""
   };
 
@@ -273,9 +300,8 @@ test("startup warns when repository allowlist is left empty", async () => {
 
   try {
     await waitForServer(`http://127.0.0.1:${port}/livez`);
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    assert.equal(output.includes("ALLOWED_GITHUB_REPOSITORIES is empty"), true);
-    assert.equal(output.includes("allow all repositories in the configured allowed orgs"), true);
+    assert.match(output, /ALLOWED_GITHUB_REPOSITORIES is empty; all repositories in allowed orgs are permitted/);
+    assert.match(output, /PREAUTH_ALLOWED_GROUPS is empty in trusted-header mode; all authenticated workforce identities are permitted/);
   } finally {
     await stopChild(child);
   }
@@ -345,6 +371,46 @@ async function waitForServer(url, attempts = 30) {
   }
 
   throw new Error(`Timed out waiting for ${url}`);
+}
+
+function createJsonResponseRecorder() {
+  return {
+    body: null,
+    statusCode: 200,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(payload) {
+      this.body = payload;
+      return this;
+    }
+  };
+}
+
+async function withEnv(overrides, fn) {
+  const originalValues = new Map();
+
+  for (const [key, value] of Object.entries(overrides)) {
+    originalValues.set(key, process.env[key]);
+    if (value == null) {
+      delete process.env[key];
+    } else {
+      process.env[key] = value;
+    }
+  }
+
+  try {
+    await fn();
+  } finally {
+    for (const [key, value] of originalValues.entries()) {
+      if (value == null) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  }
 }
 
 async function stopChild(child) {

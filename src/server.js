@@ -66,12 +66,6 @@ if (!org) {
   throw new Error("Missing GITHUB_ORG environment variable.");
 }
 
-if (!allowedGithubRepositories.size) {
-  logger.warn({
-    allowedGithubOrgs: [...allowedGithubOrgs]
-  }, "ALLOWED_GITHUB_REPOSITORIES is empty; SnapReview will allow all repositories in the configured allowed orgs");
-}
-
 app.disable("x-powered-by");
 app.use(requestLogger);
 app.use(metricsMiddleware);
@@ -98,6 +92,17 @@ const authEnabled = Boolean(
 if (!authEnabled) {
   throw new Error("OAuth is required. Set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, SESSION_SECRET, and APP_BASE_URL.");
 }
+
+if (!allowedGithubRepositories.size) {
+  logger.warn({
+    allowedGithubOrgsCount: allowedGithubOrgs.size
+  }, "ALLOWED_GITHUB_REPOSITORIES is empty; all repositories in allowed orgs are permitted");
+}
+
+if (preauth.isTrustedHeaderMode && !preauth.allowedGroups.size) {
+  logger.warn("PREAUTH_ALLOWED_GROUPS is empty in trusted-header mode; all authenticated workforce identities are permitted");
+}
+
 const sessionState = await configureSession(app, { authEnabled, authEnv });
 app.use(requirePreauth);
 app.use(express.static("public"));
