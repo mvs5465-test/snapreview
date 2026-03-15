@@ -167,8 +167,8 @@ The app cache now has a size limit, so old entries get evicted instead of lettin
 *Status: Fixed — 2026-03-14*
 
 **TEST-009 — A future developer could accidentally introduce XSS**
-The code that renders PR body text is safe right now, but only because of a non-obvious ordering. A future refactor could accidentally break it.
-*Status: Not yet tested — currently safe*
+The markdown link renderer now escapes link labels explicitly instead of relying on a subtle ordering detail. That closes the future-refactor risk that could have turned a safe path into XSS.
+*Status: Fixed — 2026-03-14*
 
 **TEST-015 — What happens with weird pull request numbers?** ✓ FIXED
 We now reject pull request numbers unless they are positive safe integers. That means negative numbers, floats, zero, and oversized integers are stopped locally with a 400 instead of being forwarded to GitHub.
