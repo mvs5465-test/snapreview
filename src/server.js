@@ -144,6 +144,10 @@ function safeExternalUrl(value, fallback = "#") {
   return fallback;
 }
 
+function renderGenericErrorPage(message = "An unexpected error occurred. Please try again.") {
+  return `<!DOCTYPE html><html><body><p>${esc(message)}</p></body></html>`;
+}
+
 function formatRelativeDays(days) {
   if (days === 0) return "today";
   if (days === 1) return "1 day ago";
@@ -746,7 +750,7 @@ async function loadData(req, res) {
     });
   } catch (error) {
     req.log.error({ err: error }, "failed to load dashboard data");
-    res.status(500).send(`<!DOCTYPE html><html><body><pre>${esc(error.stack || error.message)}</pre></body></html>`);
+    res.status(500).send(renderGenericErrorPage());
     return null;
   }
 }
@@ -1472,6 +1476,22 @@ app.get("/healthz", (req, res) => {
     status: ready.ok ? "ok" : "error",
     version: appVersion
   });
+});
+
+app.use((error, req, res, next) => {
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+
+  if (error?.type === "entity.parse.failed") {
+    req.log?.warn({ err: error }, "request body parse failed");
+    res.status(400).json({ error: "Bad request" });
+    return;
+  }
+
+  req.log?.error({ err: error }, "unhandled request error");
+  res.status(500).json({ error: "Internal server error" });
 });
 
 app.listen(port, () => {

@@ -80,22 +80,6 @@ test("http responses do not echo configured secrets", async () => {
     stdio: ["ignore", "pipe", "pipe"]
   });
 
-  const stopChild = async () => {
-    if (child.exitCode != null) {
-      return;
-    }
-
-    child.kill("SIGTERM");
-    const exited = await Promise.race([
-      once(child, "exit").then(() => true).catch(() => false),
-      new Promise((resolve) => setTimeout(() => resolve(false), 2000))
-    ]);
-    if (!exited && child.exitCode == null) {
-      child.kill("SIGKILL");
-      await once(child, "exit").catch(() => {});
-    }
-  };
-
   try {
     await waitForServer(`http://127.0.0.1:${port}/livez`);
 
@@ -116,7 +100,7 @@ test("http responses do not echo configured secrets", async () => {
     assert.equal(csp.includes("script-src 'self'"), true);
     assert.equal(csp.includes("'unsafe-inline'"), false);
   } finally {
-    await stopChild();
+    await stopChild(child);
   }
 });
 
@@ -224,22 +208,6 @@ test("/healthz only exposes status and version", async () => {
     stdio: ["ignore", "pipe", "pipe"]
   });
 
-  const stopChild = async () => {
-    if (child.exitCode != null) {
-      return;
-    }
-
-    child.kill("SIGTERM");
-    const exited = await Promise.race([
-      once(child, "exit").then(() => true).catch(() => false),
-      new Promise((resolve) => setTimeout(() => resolve(false), 2000))
-    ]);
-    if (!exited && child.exitCode == null) {
-      child.kill("SIGKILL");
-      await once(child, "exit").catch(() => {});
-    }
-  };
-
   try {
     await waitForServer(`http://127.0.0.1:${port}/livez`);
 
@@ -267,7 +235,7 @@ test("/healthz only exposes status and version", async () => {
       assert.equal(Object.hasOwn(body, field), false);
     }
   } finally {
-    await stopChild();
+    await stopChild(child);
   }
 });
 
@@ -302,31 +270,58 @@ test("startup warns when repository allowlist is left empty", async () => {
     output += chunk;
   });
 
-  const stopChild = async () => {
-    if (child.exitCode != null) {
-      return;
-    }
-
-    child.kill("SIGTERM");
-    const exited = await Promise.race([
-      once(child, "exit").then(() => true).catch(() => false),
-      new Promise((resolve) => setTimeout(() => resolve(false), 2000))
-    ]);
-    if (!exited && child.exitCode == null) {
-      child.kill("SIGKILL");
-      await once(child, "exit").catch(() => {});
-    }
-  };
-
   try {
     await waitForServer(`http://127.0.0.1:${port}/livez`);
     await new Promise((resolve) => setTimeout(resolve, 150));
     assert.equal(output.includes("ALLOWED_GITHUB_REPOSITORIES is empty"), true);
     assert.equal(output.includes("allow all repositories in the configured allowed orgs"), true);
   } finally {
-    await stopChild();
+    await stopChild(child);
   }
 });
+
+test("malformed json requests return a generic bad request response", async () => {
+  const port = 8692 + Math.floor(Math.random() * 200);
+  const env = {
+    ...process.env,
+    PORT: String(port),
+    GITHUB_ORG: "test",
+    GITHUB_CLIENT_ID: "client-id-for-test",
+    GITHUB_CLIENT_SECRET: "client-secret-for-test",
+    SESSION_SECRET: "session-secret-for-test",
+    ALLOWED_GITHUB_USERS: "alice",
+    APP_BASE_URL: `http://127.0.0.1:${port}`,
+    LOG_LEVEL: "error"
+  };
+
+  const child = spawn(process.execPath, [join(repoRoot, "src/bootstrap.js")], {
+    cwd: repoRoot,
+    env,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  try {
+    await waitForServer(`http://127.0.0.1:${port}/livez`);
+
+    const response = await fetch(`http://127.0.0.1:${port}/api/pull-request-review`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json"
+      },
+      body: "{bad json}"
+    });
+    const body = await response.text();
+
+    assert.equal(response.status, 400);
+    assert.equal(body, "{\"error\":\"Bad request\"}");
+    assert.equal(body.includes("SyntaxError"), false);
+    assert.equal(body.includes("/Users/"), false);
+    assert.equal(body.includes("node_modules"), false);
+  } finally {
+    await stopChild(child);
+  }
+});
+
 async function waitForServer(url, attempts = 30) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
@@ -342,4 +337,20 @@ async function waitForServer(url, attempts = 30) {
   }
 
   throw new Error(`Timed out waiting for ${url}`);
+}
+
+async function stopChild(child) {
+  if (child.exitCode != null) {
+    return;
+  }
+
+  child.kill("SIGTERM");
+  const exited = await Promise.race([
+    once(child, "exit").then(() => true).catch(() => false),
+    new Promise((resolve) => setTimeout(() => resolve(false), 2000))
+  ]);
+  if (!exited && child.exitCode == null) {
+    child.kill("SIGKILL");
+    await once(child, "exit").catch(() => {});
+  }
 }

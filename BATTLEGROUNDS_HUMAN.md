@@ -106,9 +106,9 @@ The new pre-auth feature relies on headers set by a trusted proxy (like oauth2-p
 The app now supports a `METRICS_TOKEN` bearer token on `/metrics`, so deployments can lock the endpoint down without changing the scrape path. The default is still open for compatibility, so the risk remains until the deployment actually sets the token or isolates the endpoint.
 *Status: Mitigated when configured — 2026-03-14*
 
-**TEST-002 — Error messages are too detailed** ✗ VULNERABLE
-Confirmed. Sending a request with a malformed JSON body returns a full Node.js stack trace in the response — including your absolute home directory path (`/Users/matthewschwartz/projects/github/snapreview/`), exact node_modules paths, and line numbers that fingerprint the exact library versions in use. Only reachable with a valid logged-in session, but still leaks meaningful internals. Fix: replace with a generic "bad request" message.
-*Status: Confirmed Vulnerable — 2026-03-14*
+**TEST-002 — Error messages are too detailed** ✓ FIXED
+Fixed. Malformed JSON requests now get a generic `{"error":"Bad request"}` response, and the generic server error path no longer sends stack traces back to the browser. Internal details still get logged server-side where they belong.
+*Status: Mitigated — 2026-03-14*
 
 **TEST-003 — CSRF protection has an off switch** ✓ FIXED
 Fixed. If `APP_BASE_URL` and `ALLOWED_ORIGINS` are both unset, write requests now get a 403 misconfiguration error instead of silently skipping the origin check. The separate "no `Origin` or `Referer` header" behavior still falls back to CSRF-token validation, but the dangerous fail-open config path is gone.

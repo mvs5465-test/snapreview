@@ -191,7 +191,7 @@ Reveals: absolute file path (/Users/matthewschwartz/projects/github/snapreview/)
 Note: dashboard 500 path (huge org param) did NOT leak a stack trace — that path appears protected. The leak is in Express's default error handler for body-parse failures, which bypasses the app's custom error handling.
 
 ### Result
-**Vulnerable:** Yes — full stack traces exposed on malformed JSON body parse errors. Reveals absolute file paths including the developer's home directory, exact node_modules paths and line numbers (enabling precise version fingerprinting of body-parser, raw-body, OTel). Requires a valid authenticated session to reach.
+**Mitigated:** Malformed JSON body parse errors now return `{"error":"Bad request"}` and the generic server error path no longer renders stack traces to clients. Internal details remain server-side in logs only.
 
 ### Remediation
 Replace `error.stack` in the 500 response with a generic message. Log the full stack server-side (pino already handles this). Change:
@@ -204,7 +204,7 @@ res.status(500).send(`...An unexpected error occurred. Please try again...`);
 ```
 
 ### Notes
-Only reachable by authenticated users — blast radius is limited to compromised sessions. Still worth fixing to reduce post-auth information leakage.
+Regression test added in `test/security.test.js` to verify malformed JSON responses stay generic and do not include stack frames or filesystem paths.
 
 ---
 
