@@ -162,9 +162,9 @@ The Docker container starts the app in a way that skips the observability/tracin
 If GitHub doesn't return permission scope headers (which can happen with certain token types), the app's scope check passes automatically. GitHub's API still enforces permissions, but it's a false sense of security at the app layer.
 *Status: Not yet tested*
 
-**TEST-008 — Memory could fill up with enough requests**
-The app caches data in memory with no size limit. A logged-in user hitting many different PRs could slowly fill server memory. Low risk in practice.
-*Status: Not yet tested*
+**TEST-008 — Memory could fill up with enough requests** ✓ FIXED
+The app cache now has a size limit, so old entries get evicted instead of letting memory grow without bound. There are unit tests covering both eviction order and expired-entry cleanup.
+*Status: Fixed — 2026-03-14*
 
 **TEST-009 — A future developer could accidentally introduce XSS**
 The code that renders PR body text is safe right now, but only because of a non-obvious ordering. A future refactor could accidentally break it.

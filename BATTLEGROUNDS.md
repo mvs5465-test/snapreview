@@ -430,8 +430,8 @@ Related to TEST-001. Both are recon endpoints.
 
 **Category:** Availability
 **Severity (predicted):** Low
-**Status:** Planned
-**Tested:** not yet
+**Status:** Mitigated
+**Tested:** 2026-03-14
 
 ### Hypothesis
 `src/cache.js` — `TtlCache` uses TTL-based expiry but has no maximum entry count. An authenticated attacker with many valid sessions querying many distinct repo/PR combinations could grow the cache unboundedly until TTL expiry, consuming Node.js heap memory.
@@ -443,19 +443,15 @@ Related to TEST-001. Both are recon endpoints.
 4. With a 2-minute TTL window, a script hitting ~1000 unique combos/minute would accumulate ~2000 cache entries. Measure heap growth.
 
 ### Evidence
-N/A
+- `src/cache.js` now enforces `maxSize` with LRU eviction and prunes expired entries before applying the cap.
+- `src/github.js` wires `CACHE_MAX_SIZE` with a default of `1000` entries for the shared GitHub-response cache.
+- `test/cache.test.js` covers both least-recently-used eviction and the expired-entry fast path.
 
 ### Result
-**Vulnerable:** Unknown
+**Vulnerable:** No — bounded by `CACHE_MAX_SIZE`
 
 ### Remediation
-Add a max-size eviction policy (LRU or simple count cap):
-```js
-constructor({ ttlMs, maxSize = 1000 }) {
-  this.maxSize = maxSize;
-  // evict oldest on insert when over limit
-}
-```
+Done. `TtlCache` now applies an LRU max-entry cap with a configurable `CACHE_MAX_SIZE` limit.
 
 ### Notes
 Requires an authenticated user — not exploitable without a valid session. Real-world risk is low unless many legitimate users are active simultaneously.
