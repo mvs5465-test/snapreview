@@ -34,7 +34,14 @@ import { auditLog, logger, requestLogger } from "./logger.js";
 import { applyClientSessionState } from "./client-state.js";
 import { isMetricsRequestAuthorized } from "./metrics-auth.js";
 import { metricsContentType, metricsMiddleware, recordClientPerformanceMilestone, renderMetrics } from "./metrics.js";
-import { getPreauthConfig, hasPreauthIdentity, isPreauthBypassPath, isPreauthGroupAllowed, readPreauthIdentity } from "./preauth.js";
+import {
+  getPreauthConfig,
+  hasPreauthIdentity,
+  hasTrustedProxyProof,
+  isPreauthBypassPath,
+  isPreauthGroupAllowed,
+  readPreauthIdentity
+} from "./preauth.js";
 import { mutationAuthorizationError } from "./pull-request-auth.js";
 import { coercePullNumber, isValidPullNumber } from "./pull-number.js";
 import { attachCsrfToken, helmetMiddleware, loginRateLimiter, requireCsrf, requireTrustedOrigin, telemetryRateLimiter, writeRateLimiter } from "./security.js";
@@ -304,6 +311,15 @@ function denyPreauth(req, res) {
 function requirePreauth(req, res, next) {
   if (!preauth.enabled || isPreauthBypassPath(req.path)) {
     next();
+    return;
+  }
+
+  if (!hasTrustedProxyProof(req.headers, preauth)) {
+    auditLog(req, "access_denied", {
+      reason: "invalid_preauth_proxy_secret",
+      preauthMode: preauth.mode
+    }, "failure");
+    denyPreauth(req, res);
     return;
   }
 

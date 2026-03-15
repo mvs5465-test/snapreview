@@ -76,18 +76,21 @@ The app defends in layers. Each layer is described below with its purpose, how i
 
 **Controls:**
 - `PREAUTH_MODE=trusted-header` enables enforcement of a trusted upstream identity header (default: `x-auth-request-user`)
+- `INGRESS_SHARED_SECRET` is required in trusted-header mode and must match the upstream proxy secret header (default header: `x-ingress-shared-secret`)
 - All normal app routes return 401 without the required header when enabled
 - `PREAUTH_ALLOWED_GROUPS` optionally adds a group-level check — the upstream groups header must contain at least one allowed group; empty = allow all authenticated identities
 - Groups parsed from header support comma, space, and semicolon delimiters — case-insensitive
 - Bypass paths (`/metrics`, `/livez`, `/readyz`, `/healthz`) always skip preauth — required for k8s probes
 - Invalid `PREAUTH_MODE` values throw at startup — no silent misconfiguration
+- Missing `INGRESS_SHARED_SECRET` in trusted-header mode throws at startup — no silent proxy-trust downgrade
 - Preauth identity (principal, email, groups) is attached to `req.preauth` for downstream audit logging
 - Session is destroyed on preauth denial (no lingering unauthenticated sessions)
 - Preauth mode, header names, and group config counts are exposed in `/readyz` for ops visibility
 - Group denial is audit-logged with `reason: "preauth_group_not_allowed"`
+- Proxy-secret denial is audit-logged with `reason: "invalid_preauth_proxy_secret"`
 
 **Known gaps:**
-- **The entire layer is only as trustworthy as the ingress**: if the app is directly reachable (bypassing the proxy), an attacker can forge `x-auth-request-user: anyone` and `x-auth-request-groups: allowed-group` to pass both gates — no cryptographic verification (see TEST-025, BACK-022)
+- Direct reachability is still a deployment concern even with the shared secret: keep the Service `ClusterIP` only, keep the secret in a Kubernetes Secret, and add a NetworkPolicy so only the ingress controller can reach the pod (see TEST-025, BACK-022)
 - `PREAUTH_ALLOWED_GROUPS=""` (default) silently means "allow all authenticated identities" — operators may assume empty = deny all, same footgun as `ALLOWED_GITHUB_REPOSITORIES` (see TEST-026, BACK-026)
 - `hasPreauthIdentity` passes if *either* principal *or* email header is present — a request with only an email and no principal passes
 - All preauth header names (`preauthIdentityHeader`, `preauthEmailHeader`, `preauthGroupsHeader`) are exposed unauthenticated in `/readyz` — tells an attacker exactly which headers to forge if they can bypass the proxy (see TEST-007, BACK-004)
@@ -304,7 +307,7 @@ Prioritized list of known security action items. Add new items when issues are f
 | BACK-001 | Add auth or network policy to `/metrics` endpoint | `done` optional `METRICS_TOKEN` auth shipped; deployments must set it or isolate `/metrics` | TEST-001 |
 | BACK-002 | Validate Redis is auth-protected and not reachable outside cluster in Phase 2 | `todo` | TEST-017 |
 | BACK-003 | Fix origin check to fail closed when `APP_BASE_URL` + `ALLOWED_ORIGINS` both unset | `todo` | TEST-003 |
-| BACK-022 | Validate preauth header cannot be forged when app is directly reachable (bypass proxy) | `todo` | TEST-025 |
+| BACK-022 | Validate preauth header cannot be forged when app is directly reachable (bypass proxy) | `todo` (app-side shared-secret check landed; Phase 2/3 deployment validation still required) | TEST-025 |
 | BACK-023 | Document or warn that empty `ALLOWED_GITHUB_REPOSITORIES` permits all repos in allowed orgs | `todo` | TEST-022 |
 | BACK-026 | Document or warn that empty `PREAUTH_ALLOWED_GROUPS` permits all authenticated preauth identities | `todo` | TEST-026 |
 

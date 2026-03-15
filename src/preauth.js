@@ -1,3 +1,5 @@
+import { timingSafeEqual } from "node:crypto";
+
 function normalizeHeaderName(value, fallback) {
   const normalized = String(value || fallback).trim().toLowerCase();
   return normalized || fallback;
@@ -38,8 +40,14 @@ export function getPreauthConfig(env = process.env) {
   const identityHeader = normalizeHeaderName(env.PREAUTH_IDENTITY_HEADER, "x-auth-request-user");
   const emailHeader = normalizeHeaderName(env.PREAUTH_EMAIL_HEADER, "x-auth-request-email");
   const groupsHeader = normalizeHeaderName(env.PREAUTH_GROUPS_HEADER, "x-auth-request-groups");
+  const sharedSecretHeader = normalizeHeaderName(env.PREAUTH_SHARED_SECRET_HEADER, "x-ingress-shared-secret");
+  const sharedSecret = String(env.INGRESS_SHARED_SECRET || "").trim();
   const allowedGroups = parseAllowedGroups(env.PREAUTH_ALLOWED_GROUPS);
   warnOnPermissiveTrustedHeaderConfig(mode, allowedGroups);
+
+  if (mode === "trusted-header" && !sharedSecret) {
+    throw new Error("INGRESS_SHARED_SECRET is required when PREAUTH_MODE=trusted-header");
+  }
 
   return {
     mode,
@@ -47,6 +55,8 @@ export function getPreauthConfig(env = process.env) {
     identityHeader,
     emailHeader,
     groupsHeader,
+    sharedSecretHeader,
+    sharedSecret,
     allowedGroups,
     isTrustedHeaderMode: mode === "trusted-header"
   };
@@ -63,6 +73,17 @@ function readHeader(headers, name) {
   }
 
   return String(value || "").trim();
+}
+
+function secureEquals(left, right) {
+  const leftBuffer = Buffer.from(String(left || ""), "utf8");
+  const rightBuffer = Buffer.from(String(right || ""), "utf8");
+
+  if (leftBuffer.length !== rightBuffer.length) {
+    return false;
+  }
+
+  return timingSafeEqual(leftBuffer, rightBuffer);
 }
 
 export function readPreauthIdentity(headers, config = getPreauthConfig()) {
@@ -84,6 +105,18 @@ export function hasPreauthIdentity(headers, config = getPreauthConfig()) {
 
   const identity = readPreauthIdentity(headers, config);
   return Boolean(identity.principal || identity.email);
+}
+
+export function hasTrustedProxyProof(headers, config = getPreauthConfig()) {
+  if (!config.enabled) {
+    return true;
+  }
+
+  if (!config.isTrustedHeaderMode) {
+    return false;
+  }
+
+  return secureEquals(readHeader(headers, config.sharedSecretHeader), config.sharedSecret);
 }
 
 export function isPreauthGroupAllowed(headers, config = getPreauthConfig()) {

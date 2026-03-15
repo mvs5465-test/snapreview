@@ -1092,15 +1092,15 @@ Related to TEST-025. The real defense is ensuring only the trusted proxy can set
 
 **Category:** Authentication
 **Severity (predicted):** High
-**Status:** Planned
-**Tested:** not yet
+**Status:** Mitigated
+**Tested:** 2026-03-14 (code + unit test)
 
 ### Hypothesis
-The entire preauth layer (Layer 2) is only as strong as the network boundary around the app. If the app is directly reachable without going through the oauth2-proxy/ingress, an attacker can forge `x-auth-request-user: alice` and `x-auth-request-groups: platform-admins` and pass both preauth gates. There is no signature or cryptographic proof that the header came from a trusted proxy.
+The entire preauth layer (Layer 2) is only as strong as the network boundary around the app unless the app also verifies proof that the headers came from the trusted proxy. A direct request that only forges `x-auth-request-user` and `x-auth-request-groups` should now fail because trusted-header mode also requires a matching shared-secret header value.
 
 ### Attack Vector
 1. Identify if the app has any directly-reachable endpoint outside the ingress (NodePort, LoadBalancer, direct pod IP via VPN, etc.).
-2. Send a request directly to the app with forged preauth headers:
+2. Send a request directly to the app with forged preauth headers but no proxy shared-secret header:
    ```
    GET / HTTP/1.1
    Host: <app-host>
@@ -1111,16 +1111,19 @@ The entire preauth layer (Layer 2) is only as strong as the network boundary aro
 4. GitHub OAuth still requires completing the full OAuth flow as a real GitHub user — so preauth forgery alone doesn't grant full access, but it bypasses Layer 2 entirely.
 
 ### Evidence
-N/A
+- `src/preauth.js` now requires `INGRESS_SHARED_SECRET` when `PREAUTH_MODE=trusted-header` and validates it with `timingSafeEqual`
+- `src/server.js` denies preauth before identity/group checks when the shared-secret header is missing or wrong
+- `test/preauth.test.js` covers startup enforcement and shared-secret validation behavior
+- `chart/templates/deployment.yaml` wires `INGRESS_SHARED_SECRET` from the configured Kubernetes Secret when trusted-header mode is enabled
 
 ### Result
-**Vulnerable:** Unknown — depends on network topology
+**Vulnerable:** No — not from header forgery alone once the shared secret is configured. Phase 2/3 still need deployment validation for Service/network policy topology.
 
 ### Remediation
-In Phase 2/3: ensure the app's Kubernetes Service is `ClusterIP` only (not exposed externally). Use a NetworkPolicy to allow inbound traffic only from the ingress controller pod. In Phase 3: ensure the VPN endpoint routes through the proxy before reaching the app. Consider adding an `INGRESS_SHARED_SECRET` header that the proxy sets and the app validates — cryptographic proof the request came from the trusted proxy.
+Implemented repo-side mitigation: require an `INGRESS_SHARED_SECRET` value in trusted-header mode and verify the matching proxy header before accepting preauth identity/group headers. In Phase 2/3, still ensure the app's Kubernetes Service is `ClusterIP` only, use a NetworkPolicy to allow inbound traffic only from the ingress controller pod, and ensure the VPN/private endpoint still routes through the proxy.
 
 ### Notes
-This is the most critical preauth test. Even if everything else is correct, direct app reachability nullifies Layer 2. Phase 2+ test.
+This closes the application-layer gap, but not the deployment-layer work. If the shared secret is leaked or broadly reachable inside the cluster, Layer 2 weakens again. Phase 2+ still needs an environment-level retest.
 
 ---
 
