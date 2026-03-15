@@ -190,7 +190,6 @@ Security implications of the local/prod gap:
 - All write endpoints use full middleware stack: `requireAuth` → `writeRateLimiter` → `requireTrustedOrigin` → `requireCsrf`
 
 **Known gaps:**
-- Origin check fails **open** (allows all origins) if both `APP_BASE_URL` and `ALLOWED_ORIGINS` are unset — misconfiguration silently disables this layer (see TEST-003, BACK-003)
 - If both `Origin` and `Referer` headers are absent, `requireTrustedOrigin` passes through — CSRF token check is the remaining defense in that case
 - CSRF secret falls back to a hardcoded known value if `SESSION_SECRET` is unset — startup check normally prevents this but the fallback should be made impossible (see TEST-016, BACK-007... err BACK-013)
 
@@ -305,7 +304,7 @@ Prioritized list of known security action items. Add new items when issues are f
 |---|---|---|---|
 | BACK-001 | Add auth or network policy to `/metrics` endpoint | `todo` ⚠️ confirmed exploitable | TEST-001 |
 | BACK-002 | Validate Redis is auth-protected and not reachable outside cluster in Phase 2 | `todo` | TEST-017 |
-| BACK-003 | Fix origin check to fail closed when `APP_BASE_URL` + `ALLOWED_ORIGINS` both unset | `todo` | TEST-003 |
+| BACK-003 | Fix origin check to fail closed when `APP_BASE_URL` + `ALLOWED_ORIGINS` both unset | `complete` | TEST-003 |
 | BACK-022 | Validate preauth header cannot be forged when app is directly reachable (bypass proxy) | `todo` | TEST-025 |
 | BACK-023 | Document or warn that empty `ALLOWED_GITHUB_REPOSITORIES` permits all repos in allowed orgs | `todo` | TEST-022 |
 | BACK-026 | Document or warn that empty `PREAUTH_ALLOWED_GROUPS` permits all authenticated preauth identities | `todo` | TEST-026 |

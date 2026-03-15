@@ -86,7 +86,7 @@ The following security controls were found to be correctly implemented and shoul
 |---|---|---|---|---|
 | TEST-001 | Unauthenticated `/metrics` endpoint | Information Disclosure | Medium | Confirmed Vulnerable |
 | TEST-002 | Stack trace leaked in 500 responses | Information Disclosure | Medium | Confirmed Vulnerable |
-| TEST-003 | Origin check bypass when `APP_BASE_URL` unset | CSRF | Medium | Confirmed Safe (with nuance) |
+| TEST-003 | Origin check bypass when `APP_BASE_URL` unset | CSRF | Medium | Mitigated |
 | TEST-004 | Dockerfile runs as root | Infrastructure | Medium | Confirmed Vulnerable |
 | TEST-005 | Dockerfile CMD skips `bootstrap.js` | Infrastructure | Low | Confirmed Vulnerable |
 | TEST-006 | Token scope check bypassed on empty `X-OAuth-Scopes` | Authorization | Low | Planned |
@@ -212,7 +212,7 @@ Only reachable by authenticated users — blast radius is limited to compromised
 
 **Category:** CSRF
 **Severity (predicted):** Medium
-**Status:** Confirmed Safe (with important nuance)
+**Status:** Mitigated
 **Tested:** 2026-03-14
 
 ### Hypothesis
@@ -242,20 +242,13 @@ No Origin/Referer header + valid CSRF token:
 ```
 
 ### Result
-**Vulnerable:** Partially — origin check correctly blocks bad origins, and CSRF token check is a strong independent layer. However, the "no Origin header = pass" behavior is confirmed: a request with no `Origin` or `Referer` header passes `requireTrustedOrigin` and proceeds to CSRF validation. An attacker who can suppress both headers *and* forge the CSRF token could bypass both layers. In practice the CSRF token is HMAC-signed and not gettable without XSS — so the real risk is the misconfiguration case (APP_BASE_URL unset) not yet tested.
+**Vulnerable:** No — fixed. `requireTrustedOrigin` now returns HTTP 403 with `{"error":"Server misconfiguration: no trusted origins defined."}` when both `APP_BASE_URL` and `ALLOWED_ORIGINS` are unset, so the origin layer fails closed under misconfiguration instead of silently disabling itself.
 
 ### Remediation
-Change the bypass behavior: if `trustedOrigins()` returns an empty Set, **deny** the request rather than allowing it. A misconfigured app should fail closed.
-
-```js
-// src/security.js
-if (trusted.size === 0) {
-  return res.status(403).json({ error: 'Server misconfiguration: no trusted origins defined' });
-}
-```
+Implemented. `requireTrustedOrigin` now denies mutating requests when no trusted origins can be derived from configuration, and `test/security.test.js` covers the regression directly.
 
 ### Notes
-The production Helm chart populates `APP_BASE_URL`, so this is not exploitable in a correctly deployed instance. The risk is in misconfigured or development deployments. Related to TEST-016 (another fail-open misconfiguration).
+The production Helm chart populates `APP_BASE_URL`, so the main risk was misconfigured or development deployments. That gap is now closed. The separate "no Origin/Referer header" behavior remains documented; in that case the CSRF token check is still the active defense. Related to TEST-016 (another fail-open misconfiguration).
 
 ---
 

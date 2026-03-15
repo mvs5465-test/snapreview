@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { buildClientSessionState } from "../src/client-state.js";
 import { buildLogger } from "../src/logger.js";
+import { requireTrustedOrigin } from "../src/security.js";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -115,6 +116,55 @@ test("http responses do not echo configured secrets", async () => {
     assert.equal(csp.includes("'unsafe-inline'"), false);
   } finally {
     await stopChild();
+  }
+});
+
+test("trusted origin middleware fails closed when no trusted origins are configured", () => {
+  const originalAppBaseUrl = process.env.APP_BASE_URL;
+  const originalAllowedOrigins = process.env.ALLOWED_ORIGINS;
+  delete process.env.APP_BASE_URL;
+  delete process.env.ALLOWED_ORIGINS;
+
+  try {
+    let statusCode = null;
+    let payload = null;
+    let nextCalled = false;
+    const res = {
+      status(code) {
+        statusCode = code;
+        return this;
+      },
+      json(body) {
+        payload = body;
+        return this;
+      }
+    };
+
+    requireTrustedOrigin({
+      get() {
+        return undefined;
+      }
+    }, res, () => {
+      nextCalled = true;
+    });
+
+    assert.equal(nextCalled, false);
+    assert.equal(statusCode, 403);
+    assert.deepEqual(payload, {
+      error: "Server misconfiguration: no trusted origins defined."
+    });
+  } finally {
+    if (originalAppBaseUrl == null) {
+      delete process.env.APP_BASE_URL;
+    } else {
+      process.env.APP_BASE_URL = originalAppBaseUrl;
+    }
+
+    if (originalAllowedOrigins == null) {
+      delete process.env.ALLOWED_ORIGINS;
+    } else {
+      process.env.ALLOWED_ORIGINS = originalAllowedOrigins;
+    }
   }
 });
 
