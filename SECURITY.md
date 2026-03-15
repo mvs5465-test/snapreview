@@ -172,7 +172,6 @@ Security implications of the local/prod gap:
 **Known gaps:**
 - `ALLOWED_GITHUB_REPOSITORIES=""` (the default) silently means "allow all repos in allowed orgs" — operators may assume empty = none allowed (see TEST-022, BACK-023)
 - No app-level pre-check that a user has access to a target repo before forwarding write requests to GitHub — GitHub is the sole authorization enforcement layer (see TEST-012, BACK-000)
-- Token scope check (`hasAnyScope`) silently bypasses when GitHub returns no `X-OAuth-Scopes` header — fail-open behavior (see TEST-006, BACK-006)
 - No internal second authorization layer — the app fully delegates to GitHub's permission model
 - `commitId` and `path` fields in inline comment endpoint have no local format validation (GitHub validates server-side, but defense-in-depth would add local checks)
 
@@ -318,7 +317,7 @@ Prioritized list of known security action items. Add new items when issues are f
 |---|---|---|---|
 | BACK-004 | Strip sensitive config fields (preauth header names, session config) from `/healthz` and `/readyz` | `todo` ⚠️ confirmed exploitable | TEST-007 |
 | BACK-005 | Validate rate limiter trust proxy config — confirm IP spoofing via `X-Forwarded-For` is not possible in Phase 2 | `todo` (safe locally, retest Phase 2) | TEST-014 |
-| BACK-006 | Fix `hasAnyScope` to fail closed when `X-OAuth-Scopes` header is absent | `todo` | TEST-006 |
+| BACK-006 | Fix `hasAnyScope` to fail closed when `X-OAuth-Scopes` header is absent | `complete` | TEST-006 |
 | BACK-007 | Add `USER node` to Dockerfile | `todo` | TEST-004 |
 | BACK-008 | Fix Dockerfile `CMD` to use `bootstrap.js` | `todo` | TEST-005 |
 | BACK-009 | Replace `error.stack` in 500 responses with a generic message | `todo` ⚠️ confirmed exploitable — stack traces exposed on malformed JSON body | TEST-002 |

@@ -89,7 +89,7 @@ The following security controls were found to be correctly implemented and shoul
 | TEST-003 | Origin check bypass when `APP_BASE_URL` unset | CSRF | Medium | Confirmed Safe (with nuance) |
 | TEST-004 | Dockerfile runs as root | Infrastructure | Medium | Confirmed Vulnerable |
 | TEST-005 | Dockerfile CMD skips `bootstrap.js` | Infrastructure | Low | Confirmed Vulnerable |
-| TEST-006 | Token scope check bypassed on empty `X-OAuth-Scopes` | Authorization | Low | Planned |
+| TEST-006 | Token scope check bypassed on empty `X-OAuth-Scopes` | Authorization | Low | Mitigated |
 | TEST-007 | `/healthz` + `/readyz` leak config without auth | Information Disclosure | Low | Confirmed Vulnerable |
 | TEST-008 | `TtlCache` unbounded — cache exhaustion | Availability | Low | Planned |
 | TEST-009 | Markdown label escaping relies on ordering, not explicit escape | XSS | Low | Planned |
@@ -263,8 +263,8 @@ The production Helm chart populates `APP_BASE_URL`, so this is not exploitable i
 
 **Category:** Infrastructure
 **Severity (predicted):** Medium
-**Status:** Planned
-**Tested:** not yet
+**Status:** Confirmed Vulnerable
+**Tested:** 2026-03-14
 
 ### Hypothesis
 The `Dockerfile` has no `USER` directive. The Node.js process runs as root (uid 0) inside the container. If the application is compromised via any vulnerability, the attacker has root access within the container, making container escape or lateral movement easier.
@@ -348,10 +348,15 @@ Low direct security impact but reduces attacker visibility. Fix alongside TEST-0
 4. The write will succeed or fail at the GitHub API level — but the app-level scope guard provides no protection.
 
 ### Evidence
-N/A
+```txt
+node --test test/pull-request-auth.test.js
+ok ... missing token scopes fail closed and emit a warning
+ok ... write actions are rejected when GitHub omits token scopes
+```
 
 ### Result
-**Vulnerable:** Unknown — depends on token type used
+**Vulnerable:** No
+`hasAnyScope()` now treats missing or empty token scope data as "no scopes", logs a warning, and denies the write before any GitHub mutation is attempted.
 
 ### Remediation
 Change `hasAnyScope` to fail closed when scopes are unknown:
@@ -364,7 +369,7 @@ function hasAnyScope(tokenScopes, required) {
 Add a user-facing warning if scopes cannot be determined.
 
 ### Notes
-The actual GitHub API call will still enforce permissions — the app-level check is a defense-in-depth layer. Failing closed here avoids a false sense of security.
+The actual GitHub API call still enforces permissions, but the app-level guard now matches the intended deny-by-default posture instead of failing open when GitHub omits the header.
 
 ---
 
