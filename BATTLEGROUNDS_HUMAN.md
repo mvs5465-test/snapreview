@@ -102,9 +102,9 @@ The new pre-auth feature relies on headers set by a trusted proxy (like oauth2-p
 
 ### Medium Priority
 
-**TEST-001 — Anyone can read the app's internal stats** ✗ VULNERABLE
-Confirmed. A single unauthenticated request returns the full metrics page — process memory, CPU usage, restart times, event loop stats. An attacker can use this to profile the server. Fix: add authentication or restrict to internal network only.
-*Status: Confirmed Vulnerable — 2026-03-14*
+**TEST-001 — Anyone can read the app's internal stats** ⚠ CONDITIONALLY EXPOSED
+The app now supports a `METRICS_TOKEN` bearer token on `/metrics`, so deployments can lock the endpoint down without changing the scrape path. The default is still open for compatibility, so the risk remains until the deployment actually sets the token or isolates the endpoint.
+*Status: Mitigated when configured — 2026-03-14*
 
 **TEST-002 — Error messages are too detailed** ✗ VULNERABLE
 Confirmed. Sending a request with a malformed JSON body returns a full Node.js stack trace in the response — including your absolute home directory path (`/Users/matthewschwartz/projects/github/snapreview/`), exact node_modules paths, and line numbers that fingerprint the exact library versions in use. Only reachable with a valid logged-in session, but still leaks meaningful internals. Fix: replace with a generic "bad request" message.

@@ -117,11 +117,11 @@ The following security controls were found to be correctly implemented and shoul
 
 **Category:** Information Disclosure
 **Severity (predicted):** Medium
-**Status:** Confirmed Vulnerable
+**Status:** Mitigated when `METRICS_TOKEN` is configured; default remains open
 **Tested:** 2026-03-14
 
 ### Hypothesis
-The Prometheus `/metrics` endpoint at `src/server.js:1041` has no `requireAuth` middleware. An unauthenticated attacker can retrieve operational metrics including request rates, GitHub API operation counts, audit event counts, cache hit/miss ratios, and application version — useful for reconnaissance.
+The Prometheus `/metrics` endpoint is intentionally open by default for backward compatibility. When `METRICS_TOKEN` is unset, an unauthenticated attacker can retrieve operational metrics including request rates, GitHub API operation counts, audit event counts, cache hit/miss ratios, and application version — useful for reconnaissance.
 
 ### Attack Vector
 1. Without any session cookie, send `GET /metrics` to the application.
@@ -144,10 +144,10 @@ curl -s http://localhost:8080/metrics
 ```
 
 ### Result
-**Vulnerable:** Yes — full Prometheus metrics payload returned with no authentication. Reveals process memory, CPU usage, uptime, event loop health, and Node.js internals. Useful for fingerprinting the runtime and detecting low-traffic windows.
+**Conditionally vulnerable:** Yes when `METRICS_TOKEN` is unset. With `METRICS_TOKEN` configured, requests without `Authorization: Bearer <token>` now receive HTTP 401. The default remains open unless deployments opt in.
 
 ### Remediation
-Add `requireAuth` middleware to the `/metrics` route, or restrict it to an internal network path / separate port. If Prometheus scraping is needed, use a network policy to allow only the scraper IP rather than adding auth overhead.
+Configure `METRICS_TOKEN` and require Prometheus scrapers to send `Authorization: Bearer <token>`, or restrict `/metrics` to an internal network path / separate port. Network policy is still a valid defense-in-depth layer.
 
 ### Notes
 Related to TEST-007 (health endpoints). Both are unauthenticated information disclosure endpoints. For internal k8s deployments the risk is lower if the service is not exposed externally, but should be validated.

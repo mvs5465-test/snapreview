@@ -95,6 +95,13 @@ spec:
         - name: WRITE_RATE_LIMIT_MAX
           value: {{ .Values.env.WRITE_RATE_LIMIT_MAX | quote }}
         {{- if .Values.secretEnv.name }}
+        {{- if .Values.secretEnv.metricsTokenKey }}
+        - name: METRICS_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secretEnv.name | quote }}
+              key: {{ .Values.secretEnv.metricsTokenKey | quote }}
+        {{- end }}
         {{- if eq .Values.env.SESSION_STORE "redis" }}
         - name: REDIS_URL
           valueFrom:
