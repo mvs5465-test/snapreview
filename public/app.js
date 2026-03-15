@@ -513,6 +513,10 @@
     return state.selectedKey ? state.detailsCache.get(state.selectedKey) || null : null;
   }
 
+  function requestCacheKey(kind, repoFullName, number) {
+    return `${kind}:${detailsKey(repoFullName, number)}`;
+  }
+
   function activeWorkspaceTab(repoFullName, number) {
     return state.activeWorkspaceTabByPr.get(detailsKey(repoFullName, number)) || "files";
   }
@@ -1422,6 +1426,34 @@
     `).join("")}</section>`;
   }
 
+  function renderWorkspacePanelLoading(kind) {
+    const sidebarCards = kind === "files"
+      ? '<div class="workspace-loading-card"></div><div class="workspace-loading-card"></div><div class="workspace-loading-card"></div>'
+      : '<div class="workspace-loading-card"></div><div class="workspace-loading-card"></div>';
+    const contentCards = kind === "files"
+      ? `<section class="workspace-card workspace-loading-diff-card">
+          <div class="workspace-skeleton-line workspace-skeleton-line-short"></div>
+          <div class="workspace-skeleton-line"></div>
+          <div class="workspace-skeleton-line"></div>
+          <div class="workspace-skeleton-line workspace-skeleton-line-medium"></div>
+        </section>`
+      : `<section class="workspace-card workspace-loading-diff-card">
+          <div class="workspace-skeleton-line workspace-skeleton-line-short"></div>
+          <div class="workspace-skeleton-line"></div>
+          <div class="workspace-skeleton-line workspace-skeleton-line-medium"></div>
+        </section>
+        <section class="workspace-card workspace-loading-diff-card">
+          <div class="workspace-skeleton-line workspace-skeleton-line-short"></div>
+          <div class="workspace-skeleton-line"></div>
+          <div class="workspace-skeleton-line"></div>
+        </section>`;
+
+    return {
+      sidebar: `<div class="file-nav-list workspace-loading-list">${sidebarCards}</div>`,
+      content: `<div class="diff-card-list workspace-loading-diff-list">${contentCards}</div>`
+    };
+  }
+
   function renderReviewPanel(pr, details) {
     const pendingReview = getPendingReview(details.repoFullName, details.pullNumber);
     const isOwnPullRequest = Boolean(state.dashboard.viewer?.login && details.author === state.dashboard.viewer.login);
@@ -1483,8 +1515,13 @@
   }
 
   function renderWorkspaceBody(pr, details) {
-    const activeFileName = state.activeFileByPr.get(detailsKey(pr.repoFullName, pr.number)) || details.files[0]?.filename || "";
-    const conversationItemsList = conversationItems(details);
+    const files = details.files || [];
+    const reviews = details.reviews || [];
+    const commits = details.commits || [];
+    const inlineComments = details.inlineComments || [];
+    const hydratedDetails = { ...details, files, reviews, commits, inlineComments };
+    const activeFileName = state.activeFileByPr.get(detailsKey(pr.repoFullName, pr.number)) || files[0]?.filename || "";
+    const conversationItemsList = details.activityLoaded ? conversationItems(hydratedDetails) : [];
     const activeConversationId = state.activeConversationByPr.get(detailsKey(pr.repoFullName, pr.number)) || conversationItemsList[0]?.id || "";
     const workspaceTab = activeWorkspaceTab(pr.repoFullName, pr.number);
     const mergeConfig = mergeButtonConfig(details);
@@ -1500,14 +1537,17 @@
       renderStateBadge(checksIcon(checksState))
     ];
 
-    if (details.files[0] && !state.activeFileByPr.has(detailsKey(pr.repoFullName, pr.number))) {
-      state.activeFileByPr.set(detailsKey(pr.repoFullName, pr.number), details.files[0].filename);
+    if (files[0] && !state.activeFileByPr.has(detailsKey(pr.repoFullName, pr.number))) {
+      state.activeFileByPr.set(detailsKey(pr.repoFullName, pr.number), files[0].filename);
     }
-    if (conversationItemsList[0] && !state.activeConversationByPr.has(detailsKey(pr.repoFullName, pr.number))) {
+    if (details.activityLoaded && conversationItemsList[0] && !state.activeConversationByPr.has(detailsKey(pr.repoFullName, pr.number))) {
       state.activeConversationByPr.set(detailsKey(pr.repoFullName, pr.number), conversationItemsList[0].id);
     }
 
     const conversationCount = conversationItemsList.length;
+    const panelLoading = renderWorkspacePanelLoading(workspaceTab === "conversation" ? "activity" : "files");
+    const filesLoading = workspaceTab === "files" && !details.filesLoaded;
+    const activityLoading = workspaceTab === "conversation" && !details.activityLoaded;
 
     return `<div class="workspace-body">
       <div class="workspace-main">
@@ -1573,23 +1613,31 @@
               </div>
               <h3 class="workspace-sidebar-title">${workspaceTab === "files" ? "Files changed" : "Activity"}</h3>
               <p class="workspace-sidebar-count">${workspaceTab === "files"
-                ? `${details.files.length}${details.truncatedFiles ? " of 25 shown" : ""}`
-                : `${conversationItemsList.length} items`}</p>
+                ? (details.filesLoaded
+                  ? `${files.length}${details.truncatedFiles ? " of 25 shown" : ""}`
+                  : `${details.changedFiles || 0} files`)
+                : (details.activityLoaded
+                  ? `${conversationItemsList.length} items`
+                  : "Loading activity...")}</p>
             </div>
-            <div class="file-nav-list">${workspaceTab === "files"
-              ? renderFileList(details, activeFileName)
-              : renderConversationList(conversationItemsList, activeConversationId)}</div>
+            ${filesLoading || activityLoading
+              ? panelLoading.sidebar
+              : `<div class="file-nav-list">${workspaceTab === "files"
+                ? renderFileList(hydratedDetails, activeFileName)
+                : renderConversationList(conversationItemsList, activeConversationId)}</div>`}
           </section>
-          <div class="diff-card-list">
-            ${workspaceTab === "files"
-              ? (details.files.length
-                ? renderDiffSections(details)
-                : '<div class="empty-state"><h3>No previewable files.</h3><p>Select a pull request with changed files to start reviewing.</p></div>')
-              : renderConversation(details)}
-          </div>
+          ${filesLoading || activityLoading
+            ? panelLoading.content
+            : `<div class="diff-card-list">
+              ${workspaceTab === "files"
+                ? (files.length
+                  ? renderDiffSections(hydratedDetails)
+                  : '<div class="empty-state"><h3>No previewable files.</h3><p>Select a pull request with changed files to start reviewing.</p></div>')
+                : renderConversation(hydratedDetails)}
+            </div>`}
         </div>
       </div>
-      ${renderReviewPanel(pr, details)}
+      ${renderReviewPanel(pr, hydratedDetails)}
       ${renderCloseConfirm(details)}
       ${renderAdminMergeConfirm(details)}
     </div>`;
@@ -1683,7 +1731,7 @@
     }
 
     const details = selectedDetails();
-    if (!details) {
+    if (!details || !details.summaryLoaded) {
       workspaceNode.innerHTML = renderWorkspaceLoading(pr);
       if (!state.clientPerformance.workspaceShellShown) {
         state.clientPerformance.workspaceShellShown = true;
@@ -1836,10 +1884,40 @@
     renderWorkspace();
 
     try {
-      await ensurePullRequestDetails(pr.repoFullName, pr.number);
+      await ensurePullRequestSummary(pr.repoFullName, pr.number);
     } catch (error) {
       workspaceNode.innerHTML = `<div class="empty-state workspace-empty"><h2>${escapeHtml(pr.title)}</h2><p>${escapeHtml(error.message)}</p></div>`;
     }
+  }
+
+  function ensureSelectedWorkspaceData() {
+    const pr = selectedPr();
+    const details = selectedDetails();
+    if (!pr || !details?.summaryLoaded) {
+      return;
+    }
+
+    if (activeWorkspaceTab(pr.repoFullName, pr.number) === "conversation") {
+      if (details.activityLoaded) {
+        return;
+      }
+      ensurePullRequestActivity(pr.repoFullName, pr.number, { render: false }).then(() => {
+        renderWorkspace();
+      }).catch(() => {
+        // Keep the current shell visible if a secondary panel load fails.
+      });
+      return;
+    }
+
+    if (details.filesLoaded) {
+      return;
+    }
+
+    ensurePullRequestFiles(pr.repoFullName, pr.number, { render: false }).then(() => {
+      renderWorkspace();
+    }).catch(() => {
+      // Keep the current shell visible if a secondary panel load fails.
+    });
   }
 
   function renderAll() {
@@ -1856,12 +1934,16 @@
       resultsMetaNode.textContent = `${pullRequests.length} pull requests found`;
     }
 
-    if (state.selectedKey && !state.detailsCache.has(state.selectedKey)) {
+    if (state.selectedKey && !selectedDetails()?.summaryLoaded) {
       loadSelectedDetails();
     }
 
+    if (state.selectedKey && selectedDetails()?.summaryLoaded) {
+      ensureSelectedWorkspaceData();
+    }
+
     if (!state.selectedKey) {
-      prewarmFirstPullRequestDetails();
+      prewarmFirstPullRequestSummary();
     }
   }
 
@@ -1911,7 +1993,7 @@
     return new Promise((resolve) => window.setTimeout(resolve, ms));
   }
 
-  async function fetchPullRequestDetails(repoFullName, pullNumber, options = {}) {
+  async function fetchPullRequestSegment(repoFullName, pullNumber, segment, options = {}) {
     const params = new URLSearchParams({
       repo: repoFullName,
       number: String(pullNumber)
@@ -1919,7 +2001,7 @@
     if (options.fresh) {
       params.set("fresh", "1");
     }
-    const response = await fetch(`/api/pull-request-details?${params.toString()}`);
+    const response = await fetch(`/api/pull-request-${segment}?${params.toString()}`);
     const details = await response.json();
     if (!response.ok) {
       throw new Error(details.error || "Failed to load details.");
@@ -1929,16 +2011,25 @@
 
   function applyPullRequestDetails(details, options = {}) {
     const key = detailsKey(details.repoFullName, details.pullNumber);
-    state.detailsCache.set(key, details);
+    const previous = state.detailsCache.get(key) || {};
+    const nextDetails = {
+      ...previous,
+      ...details,
+      files: details.files ?? previous.files ?? [],
+      reviews: details.reviews ?? previous.reviews ?? [],
+      commits: details.commits ?? previous.commits ?? [],
+      inlineComments: details.inlineComments ?? previous.inlineComments ?? []
+    };
+    state.detailsCache.set(key, nextDetails);
     state.dashboard.pullRequests = state.dashboard.pullRequests.map((item) =>
       detailsKey(item.repoFullName, item.number) === key
-        ? { ...item, ...details }
+        ? { ...item, ...nextDetails }
         : item
     );
-    if (!state.activeFileByPr.has(key) && details.files[0]) {
-      state.activeFileByPr.set(key, details.files[0].filename);
+    if (!state.activeFileByPr.has(key) && nextDetails.files[0]) {
+      state.activeFileByPr.set(key, nextDetails.files[0].filename);
     }
-    const items = conversationItems(details);
+    const items = nextDetails.activityLoaded ? conversationItems(nextDetails) : [];
     if (!state.activeConversationByPr.has(key) && items[0]) {
       state.activeConversationByPr.set(key, items[0].id);
     }
@@ -1947,45 +2038,71 @@
     }
   }
 
-  async function ensurePullRequestDetails(repoFullName, pullNumber, options = {}) {
+  async function ensurePullRequestSegment(repoFullName, pullNumber, segment, options = {}) {
     const key = detailsKey(repoFullName, pullNumber);
-    if (!options.fresh && state.detailsCache.has(key)) {
-      return state.detailsCache.get(key);
+    const current = state.detailsCache.get(key);
+    if (!options.fresh) {
+      if (segment === "summary" && current?.summaryLoaded) {
+        return current;
+      }
+      if (segment === "files" && current?.filesLoaded) {
+        return current;
+      }
+      if (segment === "activity" && current?.activityLoaded) {
+        return current;
+      }
     }
-    if (!options.fresh && state.detailRequests.has(key)) {
-      return state.detailRequests.get(key);
+    const cacheKey = requestCacheKey(segment, repoFullName, pullNumber);
+    if (!options.fresh && state.detailRequests.has(cacheKey)) {
+      return state.detailRequests.get(cacheKey);
     }
 
     const startedAt = performance.now();
-    reportClientPerformanceMilestone("first_pull_request_details_request_started", startedAt);
-    const request = fetchPullRequestDetails(repoFullName, pullNumber, options)
+    if (segment === "summary") {
+      reportClientPerformanceMilestone("first_pull_request_details_request_started", startedAt);
+    }
+    const request = fetchPullRequestSegment(repoFullName, pullNumber, segment, options)
       .then((details) => {
-        const detailSummary = summarizeDetailsPerformance(details);
-        reportClientPerformanceMilestone("first_pull_request_details_fetch", performance.now() - startedAt, detailSummary);
-        reportClientPerformanceMilestone("first_pull_request_details_loaded", performance.now(), detailSummary);
+        if (segment === "summary") {
+          const detailSummary = summarizeDetailsPerformance(details);
+          reportClientPerformanceMilestone("first_pull_request_details_fetch", performance.now() - startedAt, detailSummary);
+          reportClientPerformanceMilestone("first_pull_request_details_loaded", performance.now(), detailSummary);
+        }
         applyPullRequestDetails(details, options);
-        return details;
+        return state.detailsCache.get(key);
       })
       .finally(() => {
-        if (state.detailRequests.get(key) === request) {
-          state.detailRequests.delete(key);
+        if (state.detailRequests.get(cacheKey) === request) {
+          state.detailRequests.delete(cacheKey);
         }
       });
 
     if (!options.fresh) {
-      state.detailRequests.set(key, request);
+      state.detailRequests.set(cacheKey, request);
     }
 
     return request;
   }
 
-  function prewarmFirstPullRequestDetails() {
+  function ensurePullRequestSummary(repoFullName, pullNumber, options = {}) {
+    return ensurePullRequestSegment(repoFullName, pullNumber, "summary", options);
+  }
+
+  function ensurePullRequestFiles(repoFullName, pullNumber, options = {}) {
+    return ensurePullRequestSegment(repoFullName, pullNumber, "files", options);
+  }
+
+  function ensurePullRequestActivity(repoFullName, pullNumber, options = {}) {
+    return ensurePullRequestSegment(repoFullName, pullNumber, "activity", options);
+  }
+
+  function prewarmFirstPullRequestSummary() {
     const pr = firstVisiblePullRequest();
     if (!pr) {
       return;
     }
 
-    ensurePullRequestDetails(pr.repoFullName, pr.number, { render: false }).catch(() => {
+    ensurePullRequestSummary(pr.repoFullName, pr.number, { render: false }).catch(() => {
       // Keep the queue interactive even if the silent prewarm fails.
     });
   }
@@ -1996,7 +2113,13 @@
       return null;
     }
 
-    const details = await ensurePullRequestDetails(pr.repoFullName, pr.number, { ...options, fresh: true });
+    const details = await ensurePullRequestSummary(pr.repoFullName, pr.number, { ...options, fresh: true });
+    const workspaceTab = activeWorkspaceTab(pr.repoFullName, pr.number);
+    if (workspaceTab === "conversation") {
+      await ensurePullRequestActivity(pr.repoFullName, pr.number, { ...options, fresh: true });
+    } else {
+      await ensurePullRequestFiles(pr.repoFullName, pr.number, { ...options, fresh: true });
+    }
     return details;
   }
 
@@ -2008,7 +2131,7 @@
       await sleep(attempt === 0 ? 1500 : 2500);
 
       try {
-        const nextDetails = await fetchPullRequestDetails(details.repoFullName, details.pullNumber, { fresh: true });
+        const nextDetails = await fetchPullRequestSegment(details.repoFullName, details.pullNumber, "summary", { fresh: true });
         applyPullRequestDetails(nextDetails);
         const mergeabilitySettled =
           nextDetails.mergeable !== null &&
@@ -2259,7 +2382,9 @@
       state.activeWorkspaceTabByPr.set(detailsKey(pr.repoFullName, pr.number), nextTab);
       renderWorkspace();
       if (nextTab === "conversation") {
-        refreshSelectedPullRequestDetails({ fresh: true }).catch(() => {});
+        ensurePullRequestActivity(pr.repoFullName, pr.number, { fresh: true }).catch(() => {});
+      } else {
+        ensurePullRequestFiles(pr.repoFullName, pr.number, { render: false }).catch(() => {});
       }
       return;
     }

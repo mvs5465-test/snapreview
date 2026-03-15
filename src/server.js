@@ -9,8 +9,11 @@ import {
   getAccessibleOrgs,
   getDashboardData,
   getGithubProviderConfig,
+  getPullRequestActivity,
   getPullRequestMetadataBatch,
   getPullRequestDetails,
+  getPullRequestFiles,
+  getPullRequestSummary,
   getPullRequestWriteContext,
   mergePullRequest,
   updatePullRequestBranch,
@@ -889,6 +892,78 @@ app.get("/api/pull-request-details", requireAuth, async (req, res) => {
     res.json(data);
   } catch (error) {
     req.log.error({ err: error, repoFullName, pullNumber }, "pull request details failed");
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get("/api/pull-request-summary", requireAuth, async (req, res) => {
+  const repoFullName = req.query.repo;
+  const pullNumber = Number(req.query.number);
+  const fresh = req.query.fresh === "1";
+
+  if (!repoFullName || !pullNumber) {
+    res.status(400).json({ error: "Missing repo or number query parameter." });
+    return;
+  }
+
+  if (!requireAllowedRepository(req, res, String(repoFullName))) {
+    return;
+  }
+
+  try {
+    const accessToken = getAccessToken(req);
+    const data = await getPullRequestSummary(org, repoFullName, pullNumber, accessToken, { fresh });
+    res.json(data);
+  } catch (error) {
+    req.log.error({ err: error, repoFullName, pullNumber }, "pull request summary failed");
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get("/api/pull-request-files", requireAuth, async (req, res) => {
+  const repoFullName = req.query.repo;
+  const pullNumber = Number(req.query.number);
+  const fresh = req.query.fresh === "1";
+
+  if (!repoFullName || !pullNumber) {
+    res.status(400).json({ error: "Missing repo or number query parameter." });
+    return;
+  }
+
+  if (!requireAllowedRepository(req, res, String(repoFullName))) {
+    return;
+  }
+
+  try {
+    const accessToken = getAccessToken(req);
+    const data = await getPullRequestFiles(org, repoFullName, pullNumber, accessToken, { fresh });
+    res.json(data);
+  } catch (error) {
+    req.log.error({ err: error, repoFullName, pullNumber }, "pull request files failed");
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get("/api/pull-request-activity", requireAuth, async (req, res) => {
+  const repoFullName = req.query.repo;
+  const pullNumber = Number(req.query.number);
+  const fresh = req.query.fresh === "1";
+
+  if (!repoFullName || !pullNumber) {
+    res.status(400).json({ error: "Missing repo or number query parameter." });
+    return;
+  }
+
+  if (!requireAllowedRepository(req, res, String(repoFullName))) {
+    return;
+  }
+
+  try {
+    const accessToken = getAccessToken(req);
+    const data = await getPullRequestActivity(org, repoFullName, pullNumber, accessToken, { fresh });
+    res.json(data);
+  } catch (error) {
+    req.log.error({ err: error, repoFullName, pullNumber }, "pull request activity failed");
     res.status(500).json({ error: error.message });
   }
 });
