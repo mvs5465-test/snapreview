@@ -45,6 +45,7 @@ import {
 } from "./preauth.js";
 import { mutationAuthorizationError } from "./pull-request-auth.js";
 import { coercePullNumber, isValidPullNumber } from "./pull-number.js";
+import { buildLoginUrl, resolveReturnToFromRequest, sanitizeReturnToPath } from "./return-to.js";
 import { attachCsrfToken, helmetMiddleware, loginRateLimiter, requireCsrf, requireTrustedOrigin, telemetryRateLimiter, writeRateLimiter } from "./security.js";
 import { configureSession, regenerateSession, saveSession } from "./session.js";
 
@@ -413,8 +414,18 @@ function requireAuth(req, res, next) {
     return;
   }
 
-  req.session.returnTo = req.originalUrl;
-  res.redirect("/login");
+  const returnTo = resolveReturnToFromRequest(req, { appBaseUrl: authEnv.appBaseUrl });
+  req.session.returnTo = returnTo;
+
+  if (req.path.startsWith("/api/")) {
+    res.status(401).json({
+      error: "Authentication required.",
+      loginUrl: buildLoginUrl(returnTo)
+    });
+    return;
+  }
+
+  res.redirect(buildLoginUrl(returnTo));
 }
 
 function renderLoginPage() {
@@ -757,8 +768,13 @@ async function loadData(req, res) {
 }
 
 app.get("/login", attachCsrfToken, (req, res) => {
+  const requestedReturnTo = sanitizeReturnToPath(req.query.returnTo, { appBaseUrl: authEnv.appBaseUrl });
+  if (requestedReturnTo) {
+    req.session.returnTo = requestedReturnTo;
+  }
+
   if (req.session?.githubAuth?.accessToken) {
-    res.redirect("/");
+    res.redirect(req.session.returnTo || "/");
     return;
   }
 
@@ -829,12 +845,13 @@ app.get("/auth/callback", loginRateLimiter, async (req, res) => {
         res.status(403).send("Your GitHub account is not allowed to use SnapReview.");
         return;
       }
-      const returnTo = req.session.returnTo || "/";
+      const returnTo = sanitizeReturnToPath(req.session.returnTo, { appBaseUrl: authEnv.appBaseUrl }) || "/";
       await regenerateSession(req);
       req.session.githubAuth = {
         accessToken: tokenJson.access_token,
         viewer
       };
+      req.session.returnTo = returnTo;
       await saveSession(req);
 
       auditLog(req, "oauth_login_success", {
