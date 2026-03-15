@@ -204,7 +204,7 @@ export function attachCsrfToken(req, res, next) {
 export function requireTrustedOrigin(req, res, next) {
   const allowedOrigins = trustedOrigins();
   if (!allowedOrigins.size) {
-    next();
+    res.status(403).json({ error: "Server misconfiguration: no trusted origins defined." });
     return;
   }
 

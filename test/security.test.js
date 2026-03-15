@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { appVersion } from "../src/app-meta.js";
 import { buildClientSessionState } from "../src/client-state.js";
 import { buildLogger } from "../src/logger.js";
-import { attachCsrfToken } from "../src/security.js";
+import { attachCsrfToken, requireTrustedOrigin } from "../src/security.js";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -120,6 +120,55 @@ test("http responses do not echo configured secrets", async () => {
   }
 });
 
+test("trusted origin middleware fails closed when no trusted origins are configured", () => {
+  const originalAppBaseUrl = process.env.APP_BASE_URL;
+  const originalAllowedOrigins = process.env.ALLOWED_ORIGINS;
+  delete process.env.APP_BASE_URL;
+  delete process.env.ALLOWED_ORIGINS;
+
+  try {
+    let statusCode = null;
+    let payload = null;
+    let nextCalled = false;
+    const res = {
+      status(code) {
+        statusCode = code;
+        return this;
+      },
+      json(body) {
+        payload = body;
+        return this;
+      }
+    };
+
+    requireTrustedOrigin({
+      get() {
+        return undefined;
+      }
+    }, res, () => {
+      nextCalled = true;
+    });
+
+    assert.equal(nextCalled, false);
+    assert.equal(statusCode, 403);
+    assert.deepEqual(payload, {
+      error: "Server misconfiguration: no trusted origins defined."
+    });
+  } finally {
+    if (originalAppBaseUrl == null) {
+      delete process.env.APP_BASE_URL;
+    } else {
+      process.env.APP_BASE_URL = originalAppBaseUrl;
+    }
+
+    if (originalAllowedOrigins == null) {
+      delete process.env.ALLOWED_ORIGINS;
+    } else {
+      process.env.ALLOWED_ORIGINS = originalAllowedOrigins;
+    }
+  }
+});
+
 test("csrf token attachment throws when no csrf or session secret is configured", () => {
   const originalCsrfSecret = process.env.CSRF_SECRET;
   const originalSessionSecret = process.env.SESSION_SECRET;
@@ -221,7 +270,6 @@ test("/healthz only exposes status and version", async () => {
     await stopChild();
   }
 });
-
 async function waitForServer(url, attempts = 30) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
