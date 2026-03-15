@@ -21,8 +21,12 @@ spec:
       labels:
         {{- include "snapreview.selectorLabels" . | nindent 8 }}
     spec:
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
       - name: server
+        securityContext:
+          {{- toYaml .Values.containerSecurityContext | nindent 10 }}
         image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         ports:
@@ -62,10 +66,14 @@ spec:
           value: {{ .Values.env.PREAUTH_EMAIL_HEADER | quote }}
         - name: PREAUTH_GROUPS_HEADER
           value: {{ .Values.env.PREAUTH_GROUPS_HEADER | quote }}
+        - name: PREAUTH_SHARED_SECRET_HEADER
+          value: {{ .Values.env.PREAUTH_SHARED_SECRET_HEADER | quote }}
         - name: PREAUTH_ALLOWED_GROUPS
           value: {{ .Values.env.PREAUTH_ALLOWED_GROUPS | quote }}
         - name: CACHE_TTL_MS
           value: {{ .Values.env.CACHE_TTL_MS | quote }}
+        - name: CACHE_MAX_SIZE
+          value: {{ .Values.env.CACHE_MAX_SIZE | quote }}
         - name: LOG_LEVEL
           value: {{ .Values.env.LOG_LEVEL | quote }}
         - name: OTEL_SERVICE_NAME
@@ -93,6 +101,20 @@ spec:
         - name: WRITE_RATE_LIMIT_MAX
           value: {{ .Values.env.WRITE_RATE_LIMIT_MAX | quote }}
         {{- if .Values.secretEnv.name }}
+        {{- if .Values.secretEnv.metricsTokenKey }}
+        - name: METRICS_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secretEnv.name | quote }}
+              key: {{ .Values.secretEnv.metricsTokenKey | quote }}
+        {{- end }}
+        {{- if eq .Values.env.PREAUTH_MODE "trusted-header" }}
+        - name: INGRESS_SHARED_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secretEnv.name | quote }}
+              key: {{ .Values.secretEnv.ingressSharedSecretKey | quote }}
+        {{- end }}
         {{- if eq .Values.env.SESSION_STORE "redis" }}
         - name: REDIS_URL
           valueFrom:
