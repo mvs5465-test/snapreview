@@ -66,6 +66,8 @@ spec:
           value: {{ .Values.env.PREAUTH_EMAIL_HEADER | quote }}
         - name: PREAUTH_GROUPS_HEADER
           value: {{ .Values.env.PREAUTH_GROUPS_HEADER | quote }}
+        - name: PREAUTH_SHARED_SECRET_HEADER
+          value: {{ .Values.env.PREAUTH_SHARED_SECRET_HEADER | quote }}
         - name: PREAUTH_ALLOWED_GROUPS
           value: {{ .Values.env.PREAUTH_ALLOWED_GROUPS | quote }}
         - name: CACHE_TTL_MS
@@ -105,6 +107,13 @@ spec:
             secretKeyRef:
               name: {{ .Values.secretEnv.name | quote }}
               key: {{ .Values.secretEnv.metricsTokenKey | quote }}
+        {{- end }}
+        {{- if eq .Values.env.PREAUTH_MODE "trusted-header" }}
+        - name: INGRESS_SHARED_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secretEnv.name | quote }}
+              key: {{ .Values.secretEnv.ingressSharedSecretKey | quote }}
         {{- end }}
         {{- if eq .Values.env.SESSION_STORE "redis" }}
         - name: REDIS_URL

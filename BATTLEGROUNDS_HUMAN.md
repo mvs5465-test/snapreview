@@ -95,8 +95,8 @@ The app restricts who can log in to specific GitHub usernames. Can this be bypas
 *Status: Not yet tested*
 
 **TEST-025 — Forging the pre-authentication headers to bypass the workforce gate**
-The new pre-auth feature relies on headers set by a trusted proxy (like oauth2-proxy). If someone can send requests directly to the app without going through that proxy, they can forge those headers and bypass the workforce identity check entirely. Whether this is possible depends on how the network is set up. *(Phase 2+ test)*
-*Status: Not yet tested*
+The new pre-auth feature relies on headers set by a trusted proxy (like oauth2-proxy). The app now also requires a separate shared-secret header before it trusts those identity headers, so forged user/group headers alone no longer bypass the workforce gate. We still need a Phase 2/3 deployment retest to make sure the service exposure and network policy are tight in the real cluster.
+*Status: Mitigated in code — 2026-03-14; Phase 2/3 deployment retest still needed*
 
 ---
 

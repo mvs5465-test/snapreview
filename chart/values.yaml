@@ -64,6 +64,8 @@ env:
   # Optional trusted groups header and allowlist, e.g. "snapreview-users,platform-admins".
   # Empty means ALL authenticated workforce identities are allowed through the group gate.
   PREAUTH_GROUPS_HEADER: "x-auth-request-groups"
+  # Trusted proxy proof header. Keep the value itself in the Secret as INGRESS_SHARED_SECRET.
+  PREAUTH_SHARED_SECRET_HEADER: "x-ingress-shared-secret"
   PREAUTH_ALLOWED_GROUPS: ""
   CACHE_TTL_MS: "120000"
   CACHE_MAX_SIZE: "1000"
@@ -89,8 +91,10 @@ env:
 
 secretEnv:
   # Existing Secret that supplies the OAuth/session/Redis values below.
+  # When PREAUTH_MODE=trusted-header, also include ingress_shared_secret.
   name: ""
   githubClientSecretKey: "client_secret"
+  ingressSharedSecretKey: "ingress_shared_secret"
   sessionSecretKey: "session_secret"
   redisUrlKey: "redis_url"
   # Optional key in the same Secret for securing /metrics with Bearer auth.
