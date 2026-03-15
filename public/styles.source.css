@@ -369,6 +369,10 @@
     display: none;
   }
 
+  .queue-header-compact-slot {
+    @apply flex min-w-0 justify-center;
+  }
+
   .queue-summary-bar {
     @apply inline-flex items-center gap-3 rounded-full border border-base-300 bg-base-200 px-4 py-2 text-sm font-semibold text-base-content transition hover:border-primary/30 hover:bg-base-100;
   }
@@ -1035,8 +1039,24 @@
     @apply px-3 py-4;
   }
 
+  .queue-strip-header {
+    @apply grid gap-2;
+  }
+
+  .queue-header-compact-slot {
+    @apply justify-stretch;
+  }
+
   .queue-compact-bar {
-    @apply grid-cols-1;
+    @apply grid-cols-1 gap-2;
+  }
+
+  .queue-compact-slot {
+    @apply p-2.5;
+  }
+
+  .queue-compact-progress {
+    @apply justify-self-start px-3 py-1.5;
   }
 
   .patch-line {
@@ -1045,7 +1065,11 @@
 
   .inline-comment-trigger,
   .inline-comment-trigger-spacer {
-    display: none;
+    display: inline-flex;
+  }
+
+  .inline-comment-trigger {
+    @apply h-7 w-7;
   }
 
   .patch-line-thread {

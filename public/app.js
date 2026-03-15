@@ -34,6 +34,7 @@
   const queueControlsNode = document.querySelector("[data-queue-controls]");
   const queueBodyNode = document.querySelector("[data-queue-body]");
   const queueFooterNode = document.querySelector("[data-queue-footer]");
+  const queueCompactSlotNode = document.querySelector("[data-queue-compact-slot]");
   const refreshSelectNode = document.querySelector("[data-refresh-select]");
   const refreshNowNode = document.querySelector("[data-refresh-now]");
   const refreshMenuToggleNode = document.querySelector("[data-refresh-menu-toggle]");
@@ -783,7 +784,14 @@
     const startedAt = performance.now();
 
     if (state.queueMode === "compact") {
-      listNode.innerHTML = renderCompactQueue(pullRequests);
+      if (queueCompactSlotNode) {
+        queueCompactSlotNode.innerHTML = renderCompactQueue(pullRequests);
+      } else {
+        listNode.innerHTML = renderCompactQueue(pullRequests);
+      }
+      if (queueCompactSlotNode) {
+        listNode.innerHTML = "";
+      }
       if (queueFooterNode) {
         queueFooterNode.innerHTML = "";
         queueFooterNode.hidden = true;
@@ -801,6 +809,9 @@
     }
 
     const visiblePullRequests = pullRequests.slice(0, state.queueVisibleCount);
+    if (queueCompactSlotNode) {
+      queueCompactSlotNode.innerHTML = "";
+    }
     listNode.innerHTML = visiblePullRequests.map(renderQueueItem).join("");
     if (visiblePullRequests.length) {
       reportClientPerformanceMilestone("queue_ready", performance.now());
@@ -824,7 +835,10 @@
     const compact = state.queueMode === "compact";
     queueStripNode.classList.toggle("compact", compact);
     queueControlsNode.hidden = compact;
-    queueBodyNode.hidden = false;
+    queueBodyNode.hidden = compact && Boolean(queueCompactSlotNode);
+    if (queueCompactSlotNode) {
+      queueCompactSlotNode.hidden = !compact;
+    }
 
     const toggle = queueStripNode.querySelector("[data-queue-toggle]");
     if (toggle) {

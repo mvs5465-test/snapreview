@@ -595,6 +595,7 @@ function renderPullRequests(data) {
             <span class="queue-summary-label" data-queue-mode-label>Expanded</span>
             <span class="queue-summary-chevron" data-queue-chevron aria-hidden="true">▾</span>
           </button>
+          <div class="queue-header-compact-slot" data-queue-compact-slot hidden></div>
         </div>
         <div class="queue-strip-controls" data-queue-controls>
           <div class="toolbar">
