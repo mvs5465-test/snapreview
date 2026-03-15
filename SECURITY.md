@@ -172,7 +172,6 @@ Security implications of the local/prod gap:
 **Known gaps:**
 - `ALLOWED_GITHUB_REPOSITORIES=""` (the default) silently means "allow all repos in allowed orgs" — operators may assume empty = none allowed (see TEST-022, BACK-023)
 - No app-level pre-check that a user has access to a target repo before forwarding write requests to GitHub — GitHub is the sole authorization enforcement layer (see TEST-012, BACK-000)
-- Token scope check (`hasAnyScope`) silently bypasses when GitHub returns no `X-OAuth-Scopes` header — fail-open behavior (see TEST-006, BACK-006)
 - No internal second authorization layer — the app fully delegates to GitHub's permission model
 - `commitId` and `path` fields in inline comment endpoint have no local format validation (GitHub validates server-side, but defense-in-depth would add local checks)
 
@@ -218,7 +217,7 @@ Security implications of the local/prod gap:
 **Purpose:** Reject malformed or malicious inputs before they reach business logic or external APIs.
 
 **Controls:**
-- PR numbers coerced to `Number()` and validated with `Number.isFinite()`
+- PR numbers coerced to `Number()` and validated as positive safe integers
 - Review action validated against allowlist Set
 - Review side validated against `Set(["LEFT", "RIGHT"])`
 - Request body size limited to 256kb (configurable via `REQUEST_BODY_LIMIT`)
@@ -226,7 +225,6 @@ Security implications of the local/prod gap:
 - All allowlist comparisons are case-normalized (lowercase) to prevent case-variation bypass
 
 **Known gaps:**
-- No explicit positive-integer check on PR numbers — `Number.isFinite()` passes floats and very large numbers (see TEST-015, BACK-016)
 - No format validation on `commitId` or `path` in inline comment endpoint — relies on GitHub API rejection
 - No malformed-input tests for allowlist entries (null, undefined, path-traversal sequences like `../org`)
 - Dynamic testing of edge cases not yet performed
@@ -278,7 +276,7 @@ Security implications of the local/prod gap:
 
 **Known gaps:**
 - No alerting defined on audit events — logs exist but no detection layer on top of them
-- `/metrics` is unauthenticated — monitoring data readable without auth (see TEST-001, BACK-001)
+- `/metrics` is unauthenticated unless `METRICS_TOKEN` is configured — monitoring data stays readable without auth in default deployments (see TEST-001, BACK-001)
 
 ---
 
@@ -302,7 +300,7 @@ Prioritized list of known security action items. Add new items when issues are f
 
 | ID | Item | Status | Ref |
 |---|---|---|---|
-| BACK-001 | Add auth or network policy to `/metrics` endpoint | `todo` ⚠️ confirmed exploitable | TEST-001 |
+| BACK-001 | Add auth or network policy to `/metrics` endpoint | `done` optional `METRICS_TOKEN` auth shipped; deployments must set it or isolate `/metrics` | TEST-001 |
 | BACK-002 | Validate Redis is auth-protected and not reachable outside cluster in Phase 2 | `todo` | TEST-017 |
 | BACK-003 | Fix origin check to fail closed when `APP_BASE_URL` + `ALLOWED_ORIGINS` both unset | `todo` | TEST-003 |
 | BACK-022 | Validate preauth header cannot be forged when app is directly reachable (bypass proxy) | `todo` | TEST-025 |
@@ -317,7 +315,7 @@ Prioritized list of known security action items. Add new items when issues are f
 |---|---|---|---|
 | BACK-004 | Strip sensitive config fields (preauth header names, session config) from `/healthz` and `/readyz` | `todo` ⚠️ confirmed exploitable | TEST-007 |
 | BACK-005 | Validate rate limiter trust proxy config — confirm IP spoofing via `X-Forwarded-For` is not possible in Phase 2 | `todo` (safe locally, retest Phase 2) | TEST-014 |
-| BACK-006 | Fix `hasAnyScope` to fail closed when `X-OAuth-Scopes` header is absent | `todo` | TEST-006 |
+| BACK-006 | Fix `hasAnyScope` to fail closed when `X-OAuth-Scopes` header is absent | `complete` | TEST-006 |
 | BACK-007 | Add `USER node` to Dockerfile | `todo` | TEST-004 |
 | BACK-008 | Fix Dockerfile `CMD` to use `bootstrap.js` | `done` | TEST-005 |
 | BACK-009 | Replace `error.stack` in 500 responses with a generic message | `todo` ⚠️ confirmed exploitable — stack traces exposed on malformed JSON body | TEST-002 |
@@ -334,7 +332,7 @@ Prioritized list of known security action items. Add new items when issues are f
 |---|---|---|---|
 | BACK-013 | Fix CSRF secret fallback to throw instead of using hardcoded string | `todo` (fallback confirmed unreachable at runtime) | TEST-016 |
 | BACK-014 | Add explicit `escapeHtml(label)` to markdown `renderInline` link labels | `todo` | TEST-009 |
-| BACK-015 | Add max-size eviction to `TtlCache` | `todo` | TEST-008 |
+| BACK-015 | Add max-size eviction to `TtlCache` | `done` | TEST-008 |
 | BACK-016 | Add explicit positive-integer check to PR number validation | `todo` ⚠️ confirmed — negatives/floats/large ints reach GitHub API | TEST-015 |
 | BACK-017 | Consider switching base image to distroless Node for reduced attack surface | `todo` | — |
 | BACK-018 | Test `ALLOWED_GITHUB_USERS` allowlist for bypass edge cases | `todo` | TEST-020 |
