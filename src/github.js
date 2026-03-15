@@ -6,7 +6,8 @@ import { TtlCache } from "./cache.js";
 import { recordGithubOperation } from "./metrics.js";
 
 const DASHBOARD_TTL_MS = Number(process.env.CACHE_TTL_MS || 2 * 60 * 1000);
-const cache = new TtlCache(DASHBOARD_TTL_MS);
+const DASHBOARD_CACHE_MAX_SIZE = Number(process.env.CACHE_MAX_SIZE || 1000);
+const cache = new TtlCache(DASHBOARD_TTL_MS, DASHBOARD_CACHE_MAX_SIZE);
 const GITHUB_MODE = (process.env.GITHUB_MODE || "ghec").toLowerCase();
 const tracer = trace.getTracer("snapreview-github");
 

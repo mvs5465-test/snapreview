@@ -66,6 +66,8 @@ spec:
           value: {{ .Values.env.PREAUTH_ALLOWED_GROUPS | quote }}
         - name: CACHE_TTL_MS
           value: {{ .Values.env.CACHE_TTL_MS | quote }}
+        - name: CACHE_MAX_SIZE
+          value: {{ .Values.env.CACHE_MAX_SIZE | quote }}
         - name: LOG_LEVEL
           value: {{ .Values.env.LOG_LEVEL | quote }}
         - name: OTEL_SERVICE_NAME
