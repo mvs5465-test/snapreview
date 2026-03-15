@@ -390,16 +390,22 @@ function requireAuth(req, res, next) {
 
 function renderLoginPage() {
   return `<!DOCTYPE html>
-  <html lang="en">
+  <html lang="en" data-theme="corporate">
     <head>
       <meta charset="UTF-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1.0" />
       <title>SnapReview Login</title>
       <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+      <script src="/theme.js"></script>
       <link rel="stylesheet" href="/styles.css" />
     </head>
     <body>
       <main class="page-shell auth-page-shell">
+        <div class="global-actions auth-top-actions">
+          <button class="theme-toggle theme-toggle-icon" type="button" data-theme-toggle aria-label="Switch to dark mode" title="Switch to dark mode">
+            <span class="theme-toggle-glyph" data-theme-toggle-icon aria-hidden="true">☾</span>
+          </button>
+        </div>
         <section class="auth-hero-shell">
           <div class="auth-hero-copy">
             <p class="eyebrow">Authentication Required</p>
@@ -493,12 +499,13 @@ function filterOptionMarkup({ name, value, checked = true, label, icon, tone = "
 
 function shell({ title, content, data }) {
   return `<!DOCTYPE html>
-  <html lang="en">
+  <html lang="en" data-theme="corporate">
     <head>
       <meta charset="UTF-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1.0" />
       <title>${esc(title)}</title>
       <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+      <script src="/theme.js"></script>
       <link rel="stylesheet" href="/styles.css" />
     </head>
     <body data-page="pull-requests">
@@ -565,7 +572,6 @@ function shell({ title, content, data }) {
         ${content}
       </main>
       <script type="application/json" id="initial-dashboard-data">${serializeJsonForHtml(data)}</script>
-      <script src="/theme.js"></script>
       <script src="/app.js"></script>
     </body>
   </html>`;
