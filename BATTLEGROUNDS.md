@@ -739,7 +739,7 @@ BACK-005 tracks the Phase 2 follow-up. The `TRUST_PROXY: "true"` value in chart/
 **Tested:** 2026-03-14
 
 ### Hypothesis
-PR numbers are extracted from URL params and used in GitHub API calls. Static analysis shows `Number()` coercion and `Number.isFinite()` validation. Testing should confirm this handles edge cases: strings, floats, negative numbers, very large integers, null bytes, and path traversal sequences.
+PR numbers are extracted from URL params and used in GitHub API calls. Validation now coerces with `Number()` and accepts only positive safe integers via `Number.isInteger(n) && n > 0 && n <= Number.MAX_SAFE_INTEGER`. Testing should confirm this handles edge cases: strings, floats, negative numbers, very large integers, null bytes, and path traversal sequences.
 
 ### Attack Vector
 Try the following as PR number values in API requests:
@@ -761,18 +761,14 @@ number='null'            -> HTTP 400 {"error":"Missing repo or number query para
 number='%00'             -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
 number='1; DROP TABLE--' -> HTTP 000 (curl error — special chars break URL)              ✓
 
-number='-1'              -> HTTP 500 {"error":"Not Found - https://docs.github.com/..."}  ⚠️
-number='1.5'             -> HTTP 500 {"error":"Not Found - https://docs.github.com/..."}  ⚠️
-number='99999999999999'  -> HTTP 500 {"error":"Not Found - https://docs.github.com/..."}  ⚠️
+number='-1'              -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
+number='1.5'             -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
+number='99999999999999'  -> HTTP 400 {"error":"Missing repo or number query parameter."}  ✓
+number='9007199254740992' -> HTTP 400 {"error":"Missing repo or number query parameter."} ✓
 ```
 
 ### Result
-**Vulnerable:** Partially — `Number.isFinite()` passes `-1`, `1.5`, and very large integers since they are all finite numbers. These reach the GitHub API which returns a 404, surfaced as a 500 to the client. No injection is possible (GitHub validates the number server-side), but the behavior is:
-1. Negative numbers and floats make unnecessary GitHub API calls
-2. 500 responses leak GitHub's error message including a docs URL
-3. Very large integers could be used to probe for PR existence (GitHub 404 = doesn't exist)
-
-The real fix is `Number.isInteger(n) && n > 0` rather than `Number.isFinite(n)`.
+**Safe after fix:** Positive safe integer validation now rejects negative numbers, floats, zero, and oversized integers before any GitHub API call is made.
 
 ### Remediation
 Change validation from:
@@ -781,11 +777,11 @@ if (!Number.isFinite(prNum)) { ... }
 ```
 to:
 ```js
-if (!Number.isInteger(prNum) || prNum <= 0) { ... }
+if (!Number.isInteger(prNum) || prNum <= 0 || prNum > Number.MAX_SAFE_INTEGER) { ... }
 ```
 
 ### Notes
-BACK-016 tracks this fix. No actual injection or data access beyond what the user's token permits — purely a validation tightening issue.
+BACK-016 is fixed by positive safe integer validation plus unit coverage in `test/pull-number.test.js`.
 
 ---
 

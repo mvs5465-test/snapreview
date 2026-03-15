@@ -218,7 +218,7 @@ Security implications of the local/prod gap:
 **Purpose:** Reject malformed or malicious inputs before they reach business logic or external APIs.
 
 **Controls:**
-- PR numbers coerced to `Number()` and validated with `Number.isFinite()`
+- PR numbers coerced to `Number()` and validated as positive safe integers
 - Review action validated against allowlist Set
 - Review side validated against `Set(["LEFT", "RIGHT"])`
 - Request body size limited to 256kb (configurable via `REQUEST_BODY_LIMIT`)
@@ -226,7 +226,6 @@ Security implications of the local/prod gap:
 - All allowlist comparisons are case-normalized (lowercase) to prevent case-variation bypass
 
 **Known gaps:**
-- No explicit positive-integer check on PR numbers — `Number.isFinite()` passes floats and very large numbers (see TEST-015, BACK-016)
 - No format validation on `commitId` or `path` in inline comment endpoint — relies on GitHub API rejection
 - No malformed-input tests for allowlist entries (null, undefined, path-traversal sequences like `../org`)
 - Dynamic testing of edge cases not yet performed
