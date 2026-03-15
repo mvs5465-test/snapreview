@@ -16,6 +16,7 @@ import {
   getPullRequestSummary,
   getPullRequestWriteContext,
   mergePullRequest,
+  normalizeReviewDraftComments,
   updatePullRequestBranch,
   submitInlinePullRequestComment,
   submitPullRequestReview
@@ -1077,15 +1078,7 @@ app.post("/api/pull-request-review", requireAuth, writeRateLimiter, requireTrust
   const { repo, number, action, body, comments } = req.body || {};
   const pullNumber = coercePullNumber(number);
   const allowedActions = new Set(["APPROVE", "REQUEST_CHANGES", "COMMENT"]);
-  const normalizedComments = Array.isArray(comments)
-    ? comments
-      .map((comment) => ({
-        path: String(comment?.path || ""),
-        position: Number(comment?.position),
-        body: String(comment?.body || "").trim()
-      }))
-      .filter((comment) => comment.path && comment.body && Number.isFinite(comment.position) && comment.position > 0)
-    : [];
+  const normalizedComments = normalizeReviewDraftComments(comments);
 
   if (!repo || !pullNumber || !allowedActions.has(action)) {
     res.status(400).json({ error: "Invalid review request payload." });

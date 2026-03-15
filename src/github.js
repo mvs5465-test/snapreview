@@ -505,6 +505,72 @@ function summarizeInlineComment(comment) {
   };
 }
 
+const REVIEW_COMMENT_SIDES = new Set(["LEFT", "RIGHT"]);
+
+export function normalizeReviewDraftComments(comments = []) {
+  if (!Array.isArray(comments)) {
+    return [];
+  }
+
+  return comments
+    .map((comment) => {
+      const path = String(comment?.path || "");
+      const body = String(comment?.body || "").trim();
+      const position = Number(comment?.position);
+      const line = Number(comment?.line);
+      const side = String(comment?.side || "").toUpperCase();
+
+      if (!path || !body) {
+        return null;
+      }
+
+      if (Number.isFinite(position) && position > 0) {
+        return {
+          path,
+          position,
+          body
+        };
+      }
+
+      if (isValidPullNumber(line) && REVIEW_COMMENT_SIDES.has(side)) {
+        return {
+          path,
+          line,
+          side,
+          body
+        };
+      }
+
+      return null;
+    })
+    .filter(Boolean);
+}
+
+export function serializeReviewDraftComment(comment) {
+  if (!comment || !comment.path || !comment.body) {
+    return null;
+  }
+
+  if (Number.isFinite(comment.position) && comment.position > 0) {
+    return {
+      path: comment.path,
+      position: comment.position,
+      body: comment.body
+    };
+  }
+
+  if (isValidPullNumber(comment.line) && REVIEW_COMMENT_SIDES.has(String(comment.side || "").toUpperCase())) {
+    return {
+      path: comment.path,
+      line: comment.line,
+      side: String(comment.side).toUpperCase(),
+      body: comment.body
+    };
+  }
+
+  return null;
+}
+
 function summarizeReview(review) {
   return {
     id: review.id,
@@ -1007,11 +1073,9 @@ export async function submitPullRequestReview(repoFullName, pullNumber, event, b
         pull_number: pullNumber,
         event,
         body: body || undefined,
-        comments: comments.length ? comments.map((comment) => ({
-          path: comment.path,
-          position: comment.position || undefined,
-          body: comment.body
-        })) : undefined
+        comments: comments.length
+          ? comments.map(serializeReviewDraftComment).filter(Boolean)
+          : undefined
       });
 
       return {
