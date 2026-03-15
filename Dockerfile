@@ -13,4 +13,6 @@ COPY public ./public
 
 EXPOSE 8080
 
-CMD ["node", "src/server.js"]
+USER node
+
+CMD ["node", "src/bootstrap.js"]

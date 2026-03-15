@@ -15,6 +15,7 @@ Production deployments are expected to run behind HTTPS with OAuth enabled. The 
 Access is deny-by-default until `ALLOWED_GITHUB_USERS` is configured with explicit GitHub logins.
 Repository access can be narrowed further with `ALLOWED_GITHUB_ORGS` and `ALLOWED_GITHUB_REPOSITORIES`.
 Optional workforce pre-auth can be enabled with `PREAUTH_MODE=trusted-header` behind `oauth2-proxy` or a similar trusted ingress layer, and narrowed further with `PREAUTH_ALLOWED_GROUPS`.
+`/metrics` can optionally require `Authorization: Bearer <token>` when `METRICS_TOKEN` is set.
 
 ## Local Running
 

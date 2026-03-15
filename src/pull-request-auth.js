@@ -1,3 +1,5 @@
+import { logger } from "./logger.js";
+
 const ADMIN_ONLY_MERGEABLE_STATES = new Set(["blocked", "behind", "unstable", "has_hooks"]);
 
 export function requiredWriteScopes(context) {
@@ -10,7 +12,11 @@ export function requiredWriteScopes(context) {
 
 export function hasAnyScope(context, scopes) {
   if (!Array.isArray(context.tokenScopes) || context.tokenScopes.length === 0) {
-    return true;
+    logger.warn({
+      repoPrivate: Boolean(context.repoPrivate),
+      requiredScopes: Array.isArray(scopes) ? scopes : []
+    }, "github token scopes missing from X-OAuth-Scopes header; denying write access");
+    return false;
   }
 
   return scopes.some((scope) => context.tokenScopes.includes(scope));
