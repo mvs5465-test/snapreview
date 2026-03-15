@@ -42,6 +42,7 @@ env:
   # Optional org override. Defaults to GITHUB_ORG/GITHUB_ORGS if empty, e.g. "engineering,platform".
   ALLOWED_GITHUB_ORGS: ""
   # Optional repo allowlist, e.g. "engineering/api,engineering/web".
+  # Empty means allow all repositories in ALLOWED_GITHUB_ORGS / GITHUB_ORG, not deny all.
   ALLOWED_GITHUB_REPOSITORIES: ""
   # Public app URL used for OAuth callback generation, e.g. "https://snapreview.example.com".
   APP_BASE_URL: ""

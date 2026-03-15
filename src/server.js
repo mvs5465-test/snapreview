@@ -55,6 +55,12 @@ if (!org) {
   throw new Error("Missing GITHUB_ORG environment variable.");
 }
 
+if (!allowedGithubRepositories.size) {
+  logger.warn({
+    allowedGithubOrgs: [...allowedGithubOrgs]
+  }, "ALLOWED_GITHUB_REPOSITORIES is empty; SnapReview will allow all repositories in the configured allowed orgs");
+}
+
 app.disable("x-powered-by");
 app.use(requestLogger);
 app.use(metricsMiddleware);

@@ -118,6 +118,63 @@ test("http responses do not echo configured secrets", async () => {
   }
 });
 
+test("startup warns when repository allowlist is left empty", async () => {
+  const port = 8392 + Math.floor(Math.random() * 200);
+  const env = {
+    ...process.env,
+    PORT: String(port),
+    GITHUB_ORG: "engineering",
+    GITHUB_CLIENT_ID: "client-id-for-test",
+    GITHUB_CLIENT_SECRET: "client-secret-for-test",
+    SESSION_SECRET: "session-secret-for-test",
+    APP_BASE_URL: `http://127.0.0.1:${port}`,
+    LOG_LEVEL: "warn",
+    ALLOWED_GITHUB_USERS: "alice",
+    ALLOWED_GITHUB_REPOSITORIES: ""
+  };
+
+  const child = spawn(process.execPath, [join(repoRoot, "src/bootstrap.js")], {
+    cwd: repoRoot,
+    env,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  let output = "";
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => {
+    output += chunk;
+  });
+  child.stderr.on("data", (chunk) => {
+    output += chunk;
+  });
+
+  const stopChild = async () => {
+    if (child.exitCode != null) {
+      return;
+    }
+
+    child.kill("SIGTERM");
+    const exited = await Promise.race([
+      once(child, "exit").then(() => true).catch(() => false),
+      new Promise((resolve) => setTimeout(() => resolve(false), 2000))
+    ]);
+    if (!exited && child.exitCode == null) {
+      child.kill("SIGKILL");
+      await once(child, "exit").catch(() => {});
+    }
+  };
+
+  try {
+    await waitForServer(`http://127.0.0.1:${port}/livez`);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(output.includes("ALLOWED_GITHUB_REPOSITORIES is empty"), true);
+    assert.equal(output.includes("allow all repositories in the configured allowed orgs"), true);
+  } finally {
+    await stopChild();
+  }
+});
+
 async function waitForServer(url, attempts = 30) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
