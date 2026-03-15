@@ -32,7 +32,12 @@ function parseCookies(cookieHeader) {
 }
 
 function csrfSecret() {
-  return process.env.CSRF_SECRET || process.env.SESSION_SECRET || "snapreview-dev-csrf-secret";
+  const secret = process.env.CSRF_SECRET || process.env.SESSION_SECRET;
+  if (!secret) {
+    throw new Error("CSRF_SECRET or SESSION_SECRET must be set.");
+  }
+
+  return secret;
 }
 
 function signNonce(nonce) {

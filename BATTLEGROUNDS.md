@@ -814,7 +814,7 @@ BACK-016 is fixed by positive safe integer validation plus unit coverage in `tes
 ```
 
 ### Result
-**Vulnerable:** No — app is running, which proves `SESSION_SECRET` is set, which means the hardcoded fallback `"snapreview-dev-csrf-secret"` is unreachable. This is a latent/theoretical risk only if the startup guard is ever removed.
+**Vulnerable:** No — runtime exposure was already blocked by the OAuth startup guard, and the code now throws if neither `CSRF_SECRET` nor `SESSION_SECRET` is set. The known-string fallback has been removed.
 
 ### Remediation
 Replace the hardcoded fallback with a throw:
@@ -827,7 +827,7 @@ function csrfSecret() {
 ```
 
 ### Notes
-Defense-in-depth fix. The real guard is the `SESSION_SECRET` startup check, but this makes the CSRF layer independently safe.
+Defense-in-depth fix landed. The real guard remains the `SESSION_SECRET` startup check, but the CSRF layer now also fails closed on its own and has a regression test covering the missing-secret path.
 
 ---
 
