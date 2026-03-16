@@ -22,6 +22,7 @@ import {
   submitPullRequestReview
 } from "./github.js";
 import {
+  filterAllowedOrgs,
   filterDashboardData,
   hasConfiguredAllowedUsers,
   isRepositoryAllowed,
@@ -48,6 +49,7 @@ import { coercePullNumber, isValidPullNumber } from "./pull-number.js";
 import { buildLoginUrl, resolveReturnToFromRequest, sanitizeReturnToPath } from "./return-to.js";
 import { attachCsrfToken, helmetMiddleware, loginRateLimiter, requireCsrf, requireTrustedOrigin, telemetryRateLimiter, writeRateLimiter } from "./security.js";
 import { configureSession, regenerateSession, saveSession } from "./session.js";
+import { testMode } from "./test-mode.js";
 
 const app = express();
 const port = Number(process.env.PORT || 8080);
@@ -211,6 +213,18 @@ function brandMark(label = "SnapReview") {
   return `<span class="brand-mark-text">${esc(label)}</span>${lightningLogo()}`;
 }
 
+function initialsAvatar(label) {
+  const initials = String(label || "?")
+    .trim()
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join("") || "?";
+
+  return `<span class="user-avatar user-avatar-fallback" aria-hidden="true">${esc(initials)}</span>`;
+}
+
 function oauthAuthorizeUrl() {
   if (!provider.webBaseUrl) {
     throw new Error("Missing provider web base URL for OAuth.");
@@ -232,7 +246,44 @@ function callbackUrl() {
 }
 
 function getAccessToken(req) {
+  if (req.session?.githubAuth?.testMode) {
+    return req.session.githubAuth.accessToken || null;
+  }
   return req.session?.githubAuth?.accessToken || null;
+}
+
+function isTestViewerSession(req) {
+  return Boolean(req.session?.githubAuth?.testMode);
+}
+
+async function establishTestSession(req) {
+  const accessToken = testMode.isLive
+    ? testMode.githubToken
+    : "fixture-token";
+
+  if (!accessToken) {
+    throw new Error("SNAPREVIEW_TEST_GITHUB_TOKEN is required for live test mode.");
+  }
+
+  await regenerateSession(req);
+  req.session.githubAuth = {
+    accessToken,
+    viewer: testMode.viewer,
+    testMode: true
+  };
+  req.session.returnTo = "/";
+  await saveSession(req);
+}
+
+function requireWritableSession(req, res) {
+  if (!testMode.enabled || !testMode.blockWrites) {
+    return true;
+  }
+
+  res.status(403).json({
+    error: "Write actions are disabled in local test mode."
+  });
+  return false;
 }
 
 function basicHealth() {
@@ -325,6 +376,10 @@ function denyPreauth(req, res) {
   respond();
 }
 
+function filterAvailableOrgsToAllowed(availableOrgs) {
+  return filterAllowedOrgs(availableOrgs, allowedGithubOrgs);
+}
+
 function requirePreauth(req, res, next) {
   if (!preauth.enabled || isPreauthBypassPath(req.path)) {
     next();
@@ -403,7 +458,7 @@ function requireAllowedRepository(req, res, repoFullName) {
 
 function requireAuth(req, res, next) {
   if (req.session?.githubAuth?.accessToken) {
-    if (!isViewerAllowed(req.session.githubAuth?.viewer?.login, allowedGithubUsers)) {
+    if (!isTestViewerSession(req) && !isViewerAllowed(req.session.githubAuth?.viewer?.login, allowedGithubUsers)) {
       auditLog(req, "access_denied", {
         viewer: req.session.githubAuth?.viewer?.login || null,
         reason: "viewer_not_allowlisted"
@@ -537,7 +592,8 @@ function badgeIcon(status) {
 
 function filterOptionMarkup({ name, value, checked = true, label, icon, tone = "neutral", type = "checkbox" }) {
   return `<label class="filter-option">
-    <input type="${esc(type)}" name="${esc(name)}" value="${esc(value)}"${checked ? " checked" : ""} />
+    <input class="filter-option-input" type="${esc(type)}" name="${esc(name)}" value="${esc(value)}"${checked ? " checked" : ""} />
+    <span class="filter-option-control" aria-hidden="true"></span>
     <span class="filter-option-label tone-${esc(tone)}">${octicon(icon)}<span>${esc(label)}</span></span>
   </label>`;
 }
@@ -608,7 +664,7 @@ function shell({ title, content, data }) {
             <button class="theme-toggle theme-toggle-icon" type="button" data-theme-toggle aria-label="Switch to dark mode" title="Switch to dark mode">
               <span class="theme-toggle-glyph" data-theme-toggle-icon aria-hidden="true">☾</span>
             </button>
-            ${data.viewer ? `<a class="user-pill user-link user-link-profile" href="${esc(safeExternalUrl(data.viewer.profileUrl))}" target="_blank" rel="noreferrer">${data.viewer.avatarUrl ? `<img class="user-avatar" src="${esc(safeExternalUrl(data.viewer.avatarUrl, ""))}" alt="" />` : ""}<span>${esc(data.viewer.login)}</span></a>` : ""}
+            ${data.viewer ? `<a class="user-pill user-link user-link-profile" href="${esc(safeExternalUrl(data.viewer.profileUrl))}" target="_blank" rel="noreferrer">${initialsAvatar(data.viewer.login)}<span>${esc(data.viewer.login)}</span></a>` : ""}
             ${authEnabled ? '<a class="user-pill user-link" href="/logout">Log out</a>' : ""}
           </div>
         </div>
@@ -636,10 +692,61 @@ function renderPullRequests(data) {
     content: `<section class="full-width-section">
       <section class="queue-strip table-card" data-queue-strip>
         <div class="queue-strip-header">
-          <button class="queue-summary-bar" type="button" data-queue-toggle aria-expanded="true">
-            <span class="queue-summary-label" data-queue-mode-label>Expanded</span>
-            <span class="queue-summary-chevron" data-queue-chevron aria-hidden="true">▾</span>
-          </button>
+          <div class="queue-strip-header-actions">
+            <button class="queue-summary-bar" type="button" data-queue-toggle aria-expanded="true">
+              <span class="queue-summary-label" data-queue-mode-label>Expanded</span>
+              <span class="queue-summary-chevron" data-queue-chevron aria-hidden="true">▾</span>
+            </button>
+            <div class="filter-menu-shell">
+              <button class="toolbar-chip filter-menu-toggle" type="button" data-filter-menu-toggle aria-expanded="false" aria-haspopup="dialog" aria-controls="filter-menu-panel">
+                Filters
+              </button>
+              <div class="filter-menu" id="filter-menu-panel" data-filter-menu role="dialog" aria-modal="false" aria-labelledby="filter-menu-title" tabindex="-1" hidden>
+                <section class="filter-section">
+                  <h3 id="filter-menu-title">Organization</h3>
+                  <div class="filter-options" data-filter-org-options>
+                    ${orgOptions}
+                  </div>
+                </section>
+                <section class="filter-section filter-section-advanced">
+                  <h3>Advanced</h3>
+                  <p class="filter-helper-text" data-advanced-filter-helper>Advanced metadata loads automatically in the background.</p>
+                </section>
+                <section class="filter-section">
+                  <h3>Review</h3>
+                  <div class="filter-options">
+                    ${filterOptionMarkup({ name: "filter-review", value: "approved", checked: false, label: "Approved", icon: "approved", tone: "passing" })}
+                    ${filterOptionMarkup({ name: "filter-review", value: "needs review", checked: true, label: "Needs review", icon: "attention", tone: "warning" })}
+                    ${filterOptionMarkup({ name: "filter-review", value: "changes requested", checked: false, label: "Changes requested", icon: "changes", tone: "failing" })}
+                    ${filterOptionMarkup({ name: "filter-review", value: "draft", checked: false, label: "Draft", icon: "draft", tone: "muted" })}
+                  </div>
+                </section>
+                <section class="filter-section">
+                  <h3>Checks</h3>
+                  <div class="filter-options">
+                    ${filterOptionMarkup({ name: "filter-checks", value: "passing", label: "Passing", icon: "approved", tone: "passing" })}
+                    ${filterOptionMarkup({ name: "filter-checks", value: "pending", label: "Pending", icon: "dot", tone: "warning" })}
+                    ${filterOptionMarkup({ name: "filter-checks", value: "failing", label: "Failing", icon: "changes", tone: "failing" })}
+                    ${filterOptionMarkup({ name: "filter-checks", value: "missing", label: "Missing", icon: "dot", tone: "warning" })}
+                  </div>
+                </section>
+                <section class="filter-section">
+                  <h3>Assignment</h3>
+                  <div class="filter-options">
+                    ${filterOptionMarkup({ name: "filter-assignment", value: "assigned-to-me", checked: true, label: "Assigned to me", icon: "review", tone: "neutral" })}
+                  </div>
+                </section>
+                <section class="filter-section filter-section-sort">
+                  <h3>Sort</h3>
+                  <div class="filter-options">
+                    ${filterOptionMarkup({ name: "filter-sort", value: "last-activity", checked: true, label: "Last activity", icon: "clock", tone: "neutral", type: "radio" })}
+                    ${filterOptionMarkup({ name: "filter-sort", value: "newest", checked: false, label: "Newest", icon: "open", tone: "neutral", type: "radio" })}
+                    ${filterOptionMarkup({ name: "filter-sort", value: "repo", checked: false, label: "Repository", icon: "code", tone: "neutral", type: "radio" })}
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
         </div>
         <div class="queue-strip-controls" data-queue-controls>
           <div class="toolbar">
@@ -647,50 +754,6 @@ function renderPullRequests(data) {
               <div class="queue-search-group">
                 <div class="queue-search-row">
                   <input class="toolbar-input toolbar-search-inline" type="search" placeholder="Search by title, description, repo, author, or branch" data-filter-search />
-                  <div class="filter-menu-shell">
-                    <button class="toolbar-chip filter-menu-toggle" type="button" data-filter-menu-toggle aria-expanded="false" aria-haspopup="dialog" aria-controls="filter-menu-panel">
-                      Filters
-                    </button>
-                    <div class="filter-menu" id="filter-menu-panel" data-filter-menu role="dialog" aria-modal="false" aria-labelledby="filter-menu-title" tabindex="-1" hidden>
-                      <section class="filter-section">
-                        <h3 id="filter-menu-title">Organization</h3>
-                        <div class="filter-options" data-filter-org-options>
-                          ${orgOptions}
-                        </div>
-                      </section>
-                      <section class="filter-section filter-section-advanced">
-                        <h3>Advanced</h3>
-                        <p class="filter-helper-text" data-advanced-filter-helper>Advanced filters are off until metadata is loaded.</p>
-                        <button class="toolbar-chip filter-load-button" type="button" data-advanced-filter-load>Load advanced filters</button>
-                      </section>
-                      <section class="filter-section">
-                        <h3>Review</h3>
-                        <div class="filter-options">
-                          ${filterOptionMarkup({ name: "filter-review", value: "approved", label: "Approved", icon: "approved", tone: "passing" })}
-                          ${filterOptionMarkup({ name: "filter-review", value: "needs review", label: "Needs review", icon: "attention", tone: "warning" })}
-                          ${filterOptionMarkup({ name: "filter-review", value: "changes requested", label: "Changes requested", icon: "changes", tone: "failing" })}
-                          ${filterOptionMarkup({ name: "filter-review", value: "draft", label: "Draft", icon: "draft", tone: "muted" })}
-                        </div>
-                      </section>
-                      <section class="filter-section">
-                        <h3>Checks</h3>
-                        <div class="filter-options">
-                          ${filterOptionMarkup({ name: "filter-checks", value: "passing", label: "Passing", icon: "approved", tone: "passing" })}
-                          ${filterOptionMarkup({ name: "filter-checks", value: "pending", label: "Pending", icon: "dot", tone: "warning" })}
-                          ${filterOptionMarkup({ name: "filter-checks", value: "failing", label: "Failing", icon: "changes", tone: "failing" })}
-                          ${filterOptionMarkup({ name: "filter-checks", value: "missing", label: "Missing", icon: "dot", tone: "warning" })}
-                        </div>
-                      </section>
-                      <section class="filter-section">
-                        <h3>Sort</h3>
-                        <div class="filter-options">
-                          <label class="filter-option"><input type="radio" name="filter-sort" value="last-activity" checked /><span>Last activity</span></label>
-                          <label class="filter-option"><input type="radio" name="filter-sort" value="newest" /><span>Newest</span></label>
-                          <label class="filter-option"><input type="radio" name="filter-sort" value="repo" /><span>Repository</span></label>
-                        </div>
-                      </section>
-                    </div>
-                  </div>
                 </div>
                 <div class="results-meta queue-results-meta" data-results-meta>${data.pullRequests.length} pull requests found</div>
               </div>
@@ -735,7 +798,7 @@ function combineDashboards(dashboards, selectedOrg) {
 async function loadData(req, res) {
   try {
     return await withServerSpan("snapreview.load_data", {
-      "snapreview.include_advanced_metadata": req.query.includeAdvancedMetadata === "1",
+      "snapreview.include_advanced_metadata": true,
       "snapreview.viewer": req.session?.githubAuth?.viewer?.login || "anonymous"
     }, async () => {
       const accessToken = getAccessToken(req);
@@ -743,7 +806,9 @@ async function loadData(req, res) {
         throw new Error("No GitHub access token available.");
       }
 
-      const availableOrgs = await getAccessibleOrgs(accessToken, configuredOrgs);
+      const availableOrgs = filterAvailableOrgsToAllowed(
+        await getAccessibleOrgs(accessToken, configuredOrgs)
+      );
       const requestedOrg = String(req.query.org || "all");
       const selectedOrg = requestedOrg === "all"
         ? "all"
@@ -755,7 +820,7 @@ async function loadData(req, res) {
         ? availableOrgs
         : [selectedOrg];
 
-      const includeAdvancedMetadata = req.query.includeAdvancedMetadata === "1";
+      const includeAdvancedMetadata = true;
       const dashboards = await Promise.all(
         orgsToLoad.map((orgName) => getDashboardData(orgName, accessToken, { includeAdvancedMetadata }))
       );
@@ -784,6 +849,21 @@ app.get("/login", attachCsrfToken, (req, res) => {
   }
 
   res.send(renderLoginPage());
+});
+
+app.get("/test/login", async (req, res) => {
+  if (!testMode.enabled) {
+    res.status(404).send("Not found.");
+    return;
+  }
+
+  try {
+    await establishTestSession(req);
+    res.redirect("/");
+  } catch (error) {
+    req.log.error({ err: error }, "test login failed");
+    res.status(500).send(renderGenericErrorPage("Test login failed."));
+  }
 });
 
 app.get("/auth/login", loginRateLimiter, (req, res) => {
@@ -903,7 +983,9 @@ app.get("/misc", (req, res) => res.redirect("/"));
 app.get("/api/dashboard", requireAuth, attachCsrfToken, async (req, res) => {
   try {
     const accessToken = getAccessToken(req);
-    const availableOrgs = await getAccessibleOrgs(accessToken, configuredOrgs);
+    const availableOrgs = filterAvailableOrgsToAllowed(
+      await getAccessibleOrgs(accessToken, configuredOrgs)
+    );
     const requestedOrg = String(req.query.org || "all");
     const selectedOrg = requestedOrg === "all"
       ? "all"
@@ -911,7 +993,7 @@ app.get("/api/dashboard", requireAuth, attachCsrfToken, async (req, res) => {
         ? requestedOrg
         : (configuredOrgs[0] || availableOrgs[0] || "all");
     const orgsToLoad = selectedOrg === "all" ? availableOrgs : [selectedOrg];
-    const includeAdvancedMetadata = req.query.includeAdvancedMetadata === "1";
+    const includeAdvancedMetadata = true;
     const dashboards = await Promise.all(
       orgsToLoad.map((orgName) => getDashboardData(orgName, accessToken, { includeAdvancedMetadata }))
     );
@@ -1077,6 +1159,9 @@ app.post("/api/client-performance", requireAuth, telemetryRateLimiter, requireTr
 });
 
 app.post("/api/pull-request-metadata", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
+  if (!requireWritableSession(req, res)) {
+    return;
+  }
   try {
     const accessToken = getAccessToken(req);
     const items = Array.isArray(req.body?.items) ? req.body.items : [];
@@ -1097,6 +1182,9 @@ app.post("/api/pull-request-metadata", requireAuth, writeRateLimiter, requireTru
 });
 
 app.post("/api/pull-request-review", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
+  if (!requireWritableSession(req, res)) {
+    return;
+  }
   const { repo, number, action, body, comments } = req.body || {};
   const pullNumber = coercePullNumber(number);
   const allowedActions = new Set(["APPROVE", "REQUEST_CHANGES", "COMMENT"]);
@@ -1182,6 +1270,9 @@ app.post("/api/pull-request-review", requireAuth, writeRateLimiter, requireTrust
 });
 
 app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
+  if (!requireWritableSession(req, res)) {
+    return;
+  }
   const { repo, number, body, commitId, path, position, line, side } = req.body || {};
   const pullNumber = coercePullNumber(number);
   const diffPosition = Number(position);
@@ -1277,6 +1368,9 @@ app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requ
 });
 
 app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
+  if (!requireWritableSession(req, res)) {
+    return;
+  }
   const { repo, number, mergeMethod } = req.body || {};
   const pullNumber = coercePullNumber(number);
 
@@ -1339,6 +1433,9 @@ app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTruste
 });
 
 app.post("/api/pull-request-update-branch", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
+  if (!requireWritableSession(req, res)) {
+    return;
+  }
   const { repo, number, expectedHeadSha } = req.body || {};
   const pullNumber = coercePullNumber(number);
 
@@ -1406,6 +1503,9 @@ app.post("/api/pull-request-update-branch", requireAuth, writeRateLimiter, requi
 });
 
 app.post("/api/pull-request-close", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
+  if (!requireWritableSession(req, res)) {
+    return;
+  }
   const { repo, number } = req.body || {};
   const pullNumber = coercePullNumber(number);
 

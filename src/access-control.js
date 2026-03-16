@@ -48,6 +48,10 @@ export function isOrgAllowed(org, allowedOrgs) {
   return allowedOrgs.has(String(org).trim().toLowerCase());
 }
 
+export function filterAllowedOrgs(orgs = [], allowedOrgs) {
+  return (orgs || []).filter((org) => isOrgAllowed(org, allowedOrgs));
+}
+
 export function isRepositoryAllowed(repoFullName, allowedOrgs, allowedRepositories) {
   if (!repoFullName) {
     return false;

@@ -6,6 +6,16 @@ import { TtlCache } from "./cache.js";
 import { recordGithubOperation } from "./metrics.js";
 import { isValidPullNumber } from "./pull-number.js";
 import { getActionAuthorization } from "./pull-request-auth.js";
+import {
+  fixtureViewer,
+  getFixtureAccessibleOrgs,
+  getFixtureDashboardData,
+  getFixturePullRequestActivity,
+  getFixturePullRequestDetails,
+  getFixturePullRequestFiles,
+  getFixturePullRequestSummary
+} from "./test-fixtures.js";
+import { isFixtureModeEnabled } from "./test-mode.js";
 
 const DASHBOARD_TTL_MS = Number(process.env.CACHE_TTL_MS || 2 * 60 * 1000);
 const DASHBOARD_CACHE_MAX_SIZE = Number(process.env.CACHE_MAX_SIZE || 1000);
@@ -168,6 +178,14 @@ function summarizeReviewState(pull, reviews) {
   }
 
   return "needs review";
+}
+
+function isAssignedToViewer(pull, viewerLogin) {
+  if (!viewerLogin) {
+    return false;
+  }
+
+  return pull.requested_reviewers.some((reviewer) => reviewer?.login === viewerLogin);
 }
 
 async function paginate(octokit, method, params) {
@@ -340,12 +358,13 @@ async function getPrDetail(octokit, issue, branchProtectionCache) {
     headBranch: pull.data.head.ref,
     reviewState,
     checksState,
+    assignedToViewer: false,
     requiredChecksCount: requiredChecks.count,
     mergeableState: pull.data.mergeable_state || "unknown"
   };
 }
 
-async function getPullRequestMetadata(octokit, repoFullName, pullNumber, branchProtectionCache) {
+async function getPullRequestMetadata(octokit, repoFullName, pullNumber, branchProtectionCache, viewerLogin) {
   const { owner, repo } = toOwnerRepo(repoFullName);
   const pull = await octokit.pulls.get({
     owner,
@@ -393,7 +412,8 @@ async function getPullRequestMetadata(octokit, repoFullName, pullNumber, branchP
     pullNumber,
     draft: pull.data.draft,
     reviewState,
-    checksState
+    checksState,
+    assignedToViewer: isAssignedToViewer(pull.data, viewerLogin)
   };
 }
 
@@ -447,6 +467,9 @@ async function observeGithubOperation(operation, attributes, fn) {
 }
 
 export async function getDashboardData(org, authToken, options = {}) {
+  if (isFixtureModeEnabled()) {
+    return getFixtureDashboardData(org);
+  }
   return observeGithubOperation("get_dashboard_data", { "github.org": org }, async () => {
     const includeAdvancedMetadata = Boolean(options.includeAdvancedMetadata);
     const cacheKey = `dashboard:${org}:${includeAdvancedMetadata ? "advanced" : "light"}:${authScopeKey(authToken)}`;
@@ -661,6 +684,9 @@ function summarizeTokenScopes(headers = {}) {
 }
 
 export async function getPullRequestSummary(org, repoFullName, pullNumber, authToken, options = {}) {
+  if (isFixtureModeEnabled()) {
+    return getFixturePullRequestSummary(org, repoFullName, pullNumber);
+  }
   return observeGithubOperation(
     "get_pull_request_summary",
     {
@@ -762,6 +788,9 @@ export async function getPullRequestSummary(org, repoFullName, pullNumber, authT
 }
 
 export async function getPullRequestFiles(org, repoFullName, pullNumber, authToken, options = {}) {
+  if (isFixtureModeEnabled()) {
+    return getFixturePullRequestFiles(org, repoFullName, pullNumber);
+  }
   return observeGithubOperation(
     "get_pull_request_files",
     {
@@ -810,6 +839,9 @@ export async function getPullRequestFiles(org, repoFullName, pullNumber, authTok
 }
 
 export async function getPullRequestActivity(org, repoFullName, pullNumber, authToken, options = {}) {
+  if (isFixtureModeEnabled()) {
+    return getFixturePullRequestActivity(org, repoFullName, pullNumber);
+  }
   return observeGithubOperation(
     "get_pull_request_activity",
     {
@@ -866,6 +898,9 @@ export async function getPullRequestActivity(org, repoFullName, pullNumber, auth
 }
 
 export async function getPullRequestDetails(org, repoFullName, pullNumber, authToken, options = {}) {
+  if (isFixtureModeEnabled()) {
+    return getFixturePullRequestDetails(org, repoFullName, pullNumber);
+  }
   return observeGithubOperation(
     "get_pull_request_details",
     {
@@ -1005,9 +1040,10 @@ export async function getPullRequestMetadataBatch(items, authToken) {
 
     const octokit = createOctokit(authToken);
     const branchProtectionCache = new Map();
+    const viewer = await getAuthenticatedViewer(authToken);
 
     return mapLimit(normalizedItems, 5, (item) =>
-      getPullRequestMetadata(octokit, item.repoFullName, item.pullNumber, branchProtectionCache)
+      getPullRequestMetadata(octokit, item.repoFullName, item.pullNumber, branchProtectionCache, viewer.login)
     );
   });
 }
@@ -1065,6 +1101,9 @@ export function getGithubProviderConfig() {
 }
 
 export async function getAuthenticatedViewer(authToken) {
+  if (isFixtureModeEnabled()) {
+    return fixtureViewer();
+  }
   return observeGithubOperation("get_authenticated_viewer", {}, async () => {
     const octokit = createOctokit(authToken);
     const response = await octokit.users.getAuthenticated();
@@ -1274,6 +1313,9 @@ export async function submitInlinePullRequestComment(
 }
 
 export async function getAccessibleOrgs(authToken, configuredOrgs = []) {
+  if (isFixtureModeEnabled()) {
+    return getFixtureAccessibleOrgs(configuredOrgs);
+  }
   return observeGithubOperation("get_accessible_orgs", {}, async () => {
     const dedupedConfigured = [...new Set(configuredOrgs.filter(Boolean))];
 

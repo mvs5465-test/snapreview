@@ -24,12 +24,12 @@
     const button = document.querySelector("[data-theme-toggle]");
     const icon = button?.querySelector("[data-theme-toggle-icon]");
     if (button) {
-      const nextLabel = normalizedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode";
-      button.setAttribute("aria-label", nextLabel);
-      button.setAttribute("title", nextLabel);
+      const currentLabel = normalizedTheme === "dark" ? "Dark mode" : "Light mode";
+      button.setAttribute("aria-label", currentLabel);
+      button.setAttribute("title", currentLabel);
     }
     if (icon) {
-      icon.textContent = normalizedTheme === "dark" ? "☀" : "☾";
+      icon.textContent = normalizedTheme === "dark" ? "☾" : "☀";
     }
   }
 

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  filterAllowedOrgs,
   filterDashboardData,
   hasConfiguredAllowedUsers,
   isOrgAllowed,
@@ -34,6 +35,14 @@ test("allowed orgs fall back to configured orgs", () => {
   assert.equal(isOrgAllowed("engineering", orgs), true);
   assert.equal(isOrgAllowed("platform", orgs), true);
   assert.equal(isOrgAllowed("other", orgs), false);
+});
+
+test("available org options are filtered to allowed orgs before loading", () => {
+  const orgs = parseAllowedGithubOrgs("Solutions-Center");
+  assert.deepEqual(
+    filterAllowedOrgs(["Solutions-Center", "R1S", "matt-control-plane-test-org"], orgs),
+    ["Solutions-Center"]
+  );
 });
 
 test("allowed repository checks require both org and repo match when repo allowlist is set", () => {
