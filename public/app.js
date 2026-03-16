@@ -100,7 +100,6 @@
   const filterMenuNode = document.querySelector("[data-filter-menu]");
   const orgOptionsNode = document.querySelector("[data-filter-org-options]");
   const advancedFilterHelperNode = document.querySelector("[data-advanced-filter-helper]");
-  const advancedFilterLoadNode = document.querySelector("[data-advanced-filter-load]");
   const resultsMetaNode = document.querySelector("[data-results-meta]");
 
   if (!initialDataNode || !listNode || !workspaceNode) {
@@ -108,6 +107,7 @@
   }
 
   const QUEUE_PAGE_SIZE = 25;
+  const ADVANCED_METADATA_BATCH_SIZE = 10;
 
   const iconSvg = {
     open: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Zm0 1.5a5 5 0 1 1 0 10A5 5 0 0 1 8 3Z"></path><path d="M8 4.75a.75.75 0 0 1 .75.75v2.75h2.75a.75.75 0 0 1 0 1.5H8a.75.75 0 0 1-.75-.75V5.5A.75.75 0 0 1 8 4.75Z"></path></svg>',
@@ -141,12 +141,13 @@
     reviewPanelOpen: false,
     closeConfirmOpen: false,
     adminMergeConfirmOpen: false,
-    queueMode: "expanded",
+    queueMode: "compact",
     queueVisibleCount: QUEUE_PAGE_SIZE,
     pendingReviews: new Map(),
     refreshInFlight: false,
     advancedFiltersLoading: false,
     advancedFiltersError: "",
+    advancedFiltersScheduled: false,
     refreshTelemetry: {
       state: "success",
       at: JSON.parse(initialDataNode.textContent).generatedAt,
@@ -157,8 +158,9 @@
     filters: {
       search: "",
       orgs: new Set(),
-      review: new Set(["approved", "needs review", "changes requested", "draft"]),
+      review: new Set(["needs review"]),
       checks: new Set(["passing", "pending", "failing", "missing"]),
+      assignedToMe: true,
       sort: "last-activity"
     },
     clientPerformance: {
@@ -561,7 +563,7 @@
 
   function renderStateBadge(item) {
     const badgeTone = item.tone === "neutral" ? "neutral" : item.tone;
-    return `<span class="badge ${badgeTone}"><span class="octicon">${item.icon}</span>${escapeHtml(item.label)}</span>`;
+    return `<span class="status-badge ${badgeTone}"><span class="octicon">${item.icon}</span>${escapeHtml(item.label)}</span>`;
   }
 
   function formatRelativeDays(days) {
@@ -764,6 +766,14 @@
     return typeof pr.reviewState === "string" && typeof pr.checksState === "string";
   }
 
+  function defaultAdvancedReviewFilters() {
+    return ["approved", "needs review", "changes requested", "draft"];
+  }
+
+  function defaultAdvancedChecksFilters() {
+    return ["passing", "pending", "failing", "missing"];
+  }
+
   function currentQueueMetadataStats() {
     const pullRequests = state.dashboard.pullRequests.filter((pr) => {
       const orgName = pr.repoFullName.split("/")[0];
@@ -790,39 +800,72 @@
     });
 
     const missing = pullRequests.filter((pr) => !hasAdvancedMetadata(pr));
+    const loaded = pullRequests.length - missing.length;
     return {
       total: pullRequests.length,
+      loaded,
       missing,
+      available: loaded > 0,
       ready: pullRequests.length > 0 && missing.length === 0
     };
   }
 
+  function advancedMetadataBatchTargets(stats = currentQueueMetadataStats()) {
+    if (!stats.total || !stats.missing.length) {
+      return [];
+    }
+
+    const filtered = filteredPullRequests();
+    const missingKeys = new Set(stats.missing.map((pr) => detailsKey(pr.repoFullName, pr.number)));
+    const orderedCandidates = [];
+    const seenKeys = new Set();
+
+    const pushCandidate = (pr) => {
+      if (!pr) {
+        return;
+      }
+      const key = detailsKey(pr.repoFullName, pr.number);
+      if (!missingKeys.has(key) || seenKeys.has(key)) {
+        return;
+      }
+      seenKeys.add(key);
+      orderedCandidates.push(pr);
+    };
+
+    if (state.queueMode === "compact") {
+      const selectedIndex = state.selectedKey
+        ? filtered.findIndex((pr) => detailsKey(pr.repoFullName, pr.number) === state.selectedKey)
+        : 0;
+      const currentIndex = selectedIndex >= 0 ? selectedIndex : 0;
+      compactQueueWindow(filtered, currentIndex).forEach(({ pr }) => pushCandidate(pr));
+    } else {
+      filtered.slice(0, state.queueVisibleCount).forEach((pr) => pushCandidate(pr));
+    }
+
+    filtered.forEach((pr) => pushCandidate(pr));
+    return orderedCandidates.slice(0, ADVANCED_METADATA_BATCH_SIZE);
+  }
+
   function syncAdvancedFilterUi() {
     const stats = currentQueueMetadataStats();
-    const enabled = stats.ready && !state.advancedFiltersLoading;
-    document.querySelectorAll('input[name="filter-review"], input[name="filter-checks"]').forEach((input) => {
+    const batchTargets = advancedMetadataBatchTargets(stats);
+    const enabled = stats.total > 0;
+    document.querySelectorAll('input[name="filter-review"], input[name="filter-checks"], input[name="filter-assignment"]').forEach((input) => {
       input.disabled = !enabled;
     });
-
-    if (advancedFilterLoadNode) {
-      advancedFilterLoadNode.disabled = state.advancedFiltersLoading || stats.total === 0;
-      advancedFilterLoadNode.textContent = state.advancedFiltersLoading
-        ? `Loading metadata for ${stats.total} pull requests...`
-        : stats.ready
-          ? `Reload advanced filters`
-          : `Load advanced filters`;
-    }
 
     if (advancedFilterHelperNode) {
       advancedFilterHelperNode.textContent = state.advancedFiltersError
         ? state.advancedFiltersError
         : state.advancedFiltersLoading
-        ? `Loading review and checks metadata for ${stats.total} current queue items.`
+        ? `Loading advanced metadata for ${stats.loaded} of ${stats.total} pull requests. Refining results in the background...`
         : stats.total === 0
           ? "Advanced filters become available when the queue has results."
-          : stats.ready
-            ? `Advanced filters ready for ${stats.total} pull requests.`
-            : `Load review and checks metadata for the current ${stats.total}-pull-request queue.`;
+        : stats.ready
+          ? `Advanced filters ready for ${stats.total} pull requests.`
+          : state.filters.assignedToMe || state.filters.review.size !== defaultAdvancedReviewFilters().length || state.filters.checks.size !== defaultAdvancedChecksFilters().length
+            ? `Advanced filters are loaded for ${stats.loaded} of ${stats.total} pull requests. Unloaded pull requests stay visible until their metadata is loaded.`
+            : `Advanced metadata is loading for ${stats.loaded} of ${stats.total} pull requests. Filters are already available and results will refine as more metadata arrives.`;
     }
   }
 
@@ -833,8 +876,9 @@
 
     orgOptionsNode.innerHTML = orgOptions.map((orgName) => `
       <label class="filter-option">
-        <input type="checkbox" name="filter-org" value="${escapeHtml(orgName)}"${selectedOrgs.has(orgName) ? " checked" : ""} />
-        <span>${escapeHtml(orgName)}</span>
+        <input class="filter-option-input" type="checkbox" name="filter-org" value="${escapeHtml(orgName)}"${selectedOrgs.has(orgName) ? " checked" : ""} />
+        <span class="filter-option-control" aria-hidden="true"></span>
+        <span class="filter-option-label">${escapeHtml(orgName)}</span>
       </label>
     `).join("");
   }
@@ -846,8 +890,9 @@
 
     const activeBits = [];
     if (state.filters.orgs.size !== (state.dashboard.orgOptions || []).length) activeBits.push(`${state.filters.orgs.size} orgs`);
-    if (currentQueueMetadataStats().ready && state.filters.review.size !== 4) activeBits.push(`${state.filters.review.size} review`);
-    if (currentQueueMetadataStats().ready && state.filters.checks.size !== 4) activeBits.push(`${state.filters.checks.size} checks`);
+    if (currentQueueMetadataStats().available && state.filters.review.size !== defaultAdvancedReviewFilters().length) activeBits.push(`${state.filters.review.size} review`);
+    if (currentQueueMetadataStats().available && state.filters.checks.size !== defaultAdvancedChecksFilters().length) activeBits.push(`${state.filters.checks.size} checks`);
+    if (currentQueueMetadataStats().available && state.filters.assignedToMe) activeBits.push("Assigned");
     if (state.filters.sort !== "last-activity") activeBits.push(`Sort: ${humanizeStatus(state.filters.sort.replaceAll("-", " "))}`);
 
     filterMenuToggleNode.textContent = activeBits.length
@@ -879,18 +924,23 @@
 
   function filteredPullRequests() {
     const normalizedSearch = state.filters.search.trim().toLowerCase();
-    const advancedReady = currentQueueMetadataStats().ready;
+    const advancedAvailable = currentQueueMetadataStats().available;
 
     const filtered = state.dashboard.pullRequests.filter((pr) => {
       const orgName = pr.repoFullName.split("/")[0];
       if (state.filters.orgs.size && !state.filters.orgs.has(orgName)) {
         return false;
       }
-      if (advancedReady && state.filters.review.size && !state.filters.review.has(pr.reviewState)) {
-        return false;
-      }
-      if (advancedReady && state.filters.checks.size && !state.filters.checks.has(pr.checksState)) {
-        return false;
+      if (advancedAvailable && hasAdvancedMetadata(pr)) {
+        if (state.filters.review.size && !state.filters.review.has(pr.reviewState)) {
+          return false;
+        }
+        if (state.filters.checks.size && !state.filters.checks.has(pr.checksState)) {
+          return false;
+        }
+        if (state.filters.assignedToMe && !pr.assignedToViewer) {
+          return false;
+        }
       }
       if (!normalizedSearch) {
         return true;
@@ -957,7 +1007,7 @@
       stateIcons.push(renderStateIcon(checksIcon(pr.checksState)));
     }
 
-    return `<button class="queue-item${selected ? " selected" : ""}" type="button" data-select-pr data-repo-full-name="${escapeHtml(pr.repoFullName)}" data-pr-number="${pr.number}" aria-pressed="${selected ? "true" : "false"}">
+    return `<button class="queue-item${selected ? " selected" : ""}" type="button" data-select-pr data-repo-full-name="${escapeHtml(pr.repoFullName)}" data-pr-number="${pr.number}" data-pr-key="${escapeHtml(key)}" aria-pressed="${selected ? "true" : "false"}">
       <div class="queue-item-top">
         <span class="queue-item-repo">${escapeHtml(pr.repo)} <span class="queue-item-number">#${pr.number}</span></span>
         <span class="queue-state-cluster">
@@ -974,6 +1024,15 @@
     </button>`;
   }
 
+  function renderQueueLoadMoreItem(remaining) {
+    const loadCount = Math.min(QUEUE_PAGE_SIZE, remaining);
+    return `<button class="queue-item queue-item-load-more" type="button" data-queue-load-more>
+      <span class="queue-item-load-more-label">More</span>
+      <span class="queue-item-load-more-title">Load ${loadCount} more</span>
+      <span class="queue-item-load-more-copy">${remaining} pull requests remain in this queue.</span>
+    </button>`;
+  }
+
   function renderCompactQueueItem(pr, label, selected = false) {
     if (!pr) {
       return `<div class="queue-compact-slot empty">
@@ -982,11 +1041,55 @@
       </div>`;
     }
 
-    return `<button class="queue-compact-slot${selected ? " selected" : ""}" type="button" data-select-pr data-repo-full-name="${escapeHtml(pr.repoFullName)}" data-pr-number="${pr.number}">
-      <span class="queue-compact-label">${escapeHtml(label)}</span>
+    const lifecycle = lifecycleIcon("open", pr.draft);
+    const stateIcons = [renderStateIcon(lifecycle)];
+    if (pr.reviewState) {
+      stateIcons.push(renderStateIcon(reviewIcon(pr.reviewState)));
+    }
+    if (pr.checksState) {
+      stateIcons.push(renderStateIcon(checksIcon(pr.checksState)));
+    }
+
+    return `<button class="queue-compact-slot${selected ? " selected" : ""}" type="button" data-select-pr data-repo-full-name="${escapeHtml(pr.repoFullName)}" data-pr-number="${pr.number}" data-pr-key="${escapeHtml(detailsKey(pr.repoFullName, pr.number))}">
+      <div class="queue-compact-top">
+        <span class="queue-compact-label">${escapeHtml(label)}</span>
+        <span class="queue-state-cluster">
+          ${stateIcons.join("")}
+        </span>
+      </div>
       <span class="queue-compact-title">${escapeHtml(pr.title)}</span>
       <span class="queue-compact-meta">${escapeHtml(pr.repo)} #${pr.number}</span>
     </button>`;
+  }
+
+  function compactQueueLabel(index, currentIndex) {
+    if (index === currentIndex) {
+      return "Current";
+    }
+    if (index === currentIndex - 1) {
+      return "Previous";
+    }
+    if (index < currentIndex - 1) {
+      return "Earlier";
+    }
+    if (index === currentIndex + 1) {
+      return "Next";
+    }
+    return "Later";
+  }
+
+  function compactQueueWindow(pullRequests, currentIndex) {
+    const windowStart = Math.min(
+      Math.max(currentIndex - 1, 0),
+      Math.max(pullRequests.length - 3, 0)
+    );
+
+    return pullRequests
+      .slice(windowStart, windowStart + 3)
+      .map((pr, offset) => ({
+        pr,
+        absoluteIndex: windowStart + offset
+      }));
   }
 
   function renderCompactQueue(pullRequests) {
@@ -998,16 +1101,38 @@
       ? pullRequests.findIndex((pr) => detailsKey(pr.repoFullName, pr.number) === state.selectedKey)
       : 0;
     const currentIndex = selectedIndex >= 0 ? selectedIndex : 0;
-    const previousPr = pullRequests[currentIndex - 1] || null;
-    const currentPr = pullRequests[currentIndex] || null;
-    const nextPr = pullRequests[currentIndex + 1] || null;
+    const visibleItems = compactQueueWindow(pullRequests, currentIndex)
+      .map(({ pr, absoluteIndex }) => {
+        const key = detailsKey(pr.repoFullName, pr.number);
+        return {
+          pr,
+          label: compactQueueLabel(absoluteIndex, currentIndex),
+          selected: Boolean(state.selectedKey) && key === state.selectedKey
+        };
+      });
 
     return `<div class="queue-compact-bar">
-      ${renderCompactQueueItem(previousPr, "Previous")}
-      ${renderCompactQueueItem(currentPr, "Current", true)}
-      ${renderCompactQueueItem(nextPr, "Next")}
+      ${visibleItems.map((item) => renderCompactQueueItem(item.pr, item.label, item.selected)).join("")}
+      ${Array.from({ length: Math.max(0, 3 - visibleItems.length) }, () => '<div class="queue-compact-spacer" aria-hidden="true"></div>').join("")}
       <div class="queue-compact-progress">${currentIndex + 1} of ${pullRequests.length}</div>
     </div>`;
+  }
+
+  function prewarmCompactQueueSummaries(pullRequests) {
+    if (!pullRequests.length) {
+      return;
+    }
+
+    const selectedIndex = state.selectedKey
+      ? pullRequests.findIndex((pr) => detailsKey(pr.repoFullName, pr.number) === state.selectedKey)
+      : 0;
+    const currentIndex = selectedIndex >= 0 ? selectedIndex : 0;
+
+    compactQueueWindow(pullRequests, currentIndex).forEach(({ pr }) => {
+      ensurePullRequestSummary(pr.repoFullName, pr.number, { render: false }).catch(() => {
+        // Keep the queue interactive even if silent prewarm fails.
+      });
+    });
   }
 
   function renderQueue() {
@@ -1033,18 +1158,19 @@
     }
 
     const visiblePullRequests = pullRequests.slice(0, state.queueVisibleCount);
-    listNode.innerHTML = visiblePullRequests.map(renderQueueItem).join("");
+    const remaining = pullRequests.length - visiblePullRequests.length;
+    listNode.innerHTML = [
+      ...visiblePullRequests.map(renderQueueItem),
+      ...(remaining > 0 ? [renderQueueLoadMoreItem(remaining)] : [])
+    ].join("");
     if (visiblePullRequests.length) {
       reportClientPerformanceMilestone("queue_ready", performance.now());
       reportClientPerformanceMilestone("queue_render_duration", performance.now() - startedAt);
     }
 
     if (queueFooterNode) {
-      const remaining = pullRequests.length - visiblePullRequests.length;
-      queueFooterNode.hidden = remaining <= 0;
-      queueFooterNode.innerHTML = remaining > 0
-        ? `<button class="toolbar-chip queue-load-more" type="button" data-queue-load-more>Load ${Math.min(QUEUE_PAGE_SIZE, remaining)} more</button>`
-        : "";
+      queueFooterNode.hidden = true;
+      queueFooterNode.innerHTML = "";
     }
   }
 
@@ -1232,10 +1358,26 @@
         paragraph.push(lines[index]);
         index += 1;
       }
+      if (!paragraph.length) {
+        blocks.push(`<p>${renderInline(line)}</p>`);
+        index += 1;
+        continue;
+      }
       blocks.push(`<p>${paragraph.map(renderInline).join("<br />")}</p>`);
     }
 
     return blocks.join("");
+  }
+
+  function descriptionPreviewText(text, maxLines = 10) {
+    return String(text || "")
+      .split("\n")
+      .slice(0, maxLines)
+      .join("\n");
+  }
+
+  function descriptionHasOverflow(text, maxLines = 10) {
+    return String(text || "").split("\n").length > maxLines;
   }
 
   function parsePatchLines(patch) {
@@ -1448,6 +1590,7 @@
         side: line.targetSide
       };
       const comments = line.commentable ? commentsForLine(details, file.filename, line) : [];
+      const hasInlineThread = comments.length > 0;
       const lineSymbol = line.kind === "add"
         ? "+"
         : line.kind === "remove"
@@ -1467,7 +1610,7 @@
         ? " patch-line-text-markdown"
         : (syntax?.language ? " patch-line-text-syntax" : "");
 
-      return `<div class="patch-line patch-${line.kind}" data-patch-line>
+      return `<div class="patch-line patch-${line.kind}${hasInlineThread ? " has-inline-thread" : ""}" data-patch-line>
         <div class="patch-line-gutter">
           <span class="patch-line-number">${line.leftNumber || ""}</span>
           <span class="patch-line-number">${line.rightNumber || ""}</span>
@@ -1477,7 +1620,7 @@
           <span class="patch-line-text${syntaxClass}"${syntaxAttribute}>${lineTextHtml}</span>
         </button>
         ${line.commentable ? '<button class="inline-comment-trigger" type="button" data-inline-comment-trigger aria-label="Add inline comment"><span class="octicon">' + iconSvg.comment + '</span></button>' : '<span class="inline-comment-trigger-spacer"></span>'}
-        <div class="patch-line-thread">
+        <div class="patch-line-thread"${hasInlineThread ? "" : " hidden"}>
           ${comments.length ? `<div class="inline-comment-thread">${comments.map(renderInlineComment).join("")}</div>` : ""}
           ${line.commentable ? renderInlineComposer(commentMeta) : ""}
         </div>
@@ -1788,7 +1931,7 @@
     const filesLoading = workspaceTab === "files" && !details.filesLoaded;
     const activityLoading = workspaceTab === "conversation" && !details.activityLoaded;
 
-    return `<div class="workspace-body">
+    return `<div class="workspace-body" data-workspace-state="${filesLoading || activityLoading ? "loading" : "ready"}" data-workspace-pr="${escapeHtml(detailsKey(pr.repoFullName, pr.number))}">
       <div class="workspace-main">
         <section class="workspace-card workspace-header-card">
           <div class="workspace-header-top">
@@ -1800,9 +1943,13 @@
               <p class="workspace-header-subline">
                 <strong>${escapeHtml(pr.author)}</strong> opened this in <strong>${escapeHtml(pr.repo)}</strong> and last updated it ${escapeHtml(formatLastActivity(pr.updatedAt, pr.idleDays))}
               </p>
-              ${details.body?.trim() ? `<details class="workspace-description" open>
-                <summary>Description</summary>
-                <div class="workspace-description-body">${renderMarkdown(details.body)}</div>
+              ${details.body?.trim() ? `<details class="workspace-description">
+                <summary>
+                  <span>Description</span>
+                  <span class="workspace-description-summary-meta">${descriptionHasOverflow(details.body) ? "Previewing first 10 lines" : "Click to expand"}</span>
+                </summary>
+                <div class="workspace-description-preview workspace-description-body">${renderMarkdown(descriptionPreviewText(details.body))}</div>
+                <div class="workspace-description-full workspace-description-body">${renderMarkdown(details.body)}</div>
               </details>` : ""}
             </div>
             <div class="workspace-header-actions">
@@ -1829,9 +1976,9 @@
                     <span>Close</span>
                   </button>` : ""}
                 </div>
+                ${readinessMessage ? `<p class="workspace-readiness tone-${escapeHtml(readinessMessage.tone)}">${escapeHtml(readinessMessage.message)}</p>` : ""}
               </div>`;
             })()}
-              ${readinessMessage ? `<p class="workspace-readiness tone-${escapeHtml(readinessMessage.tone)} workspace-readiness-inline">${escapeHtml(readinessMessage.message)}</p>` : ""}
             </div>
           </div>
           ${actionState.message ? `<p class="workspace-action-status tone-${escapeHtml(actionState.tone)}">${escapeHtml(actionState.message)}</p>` : ""}
@@ -1891,7 +2038,7 @@
       statusBadges.push(renderStateBadge(checksIcon(pr.checksState)));
     }
 
-    return `<div class="workspace-body workspace-loading-body">
+    return `<div class="workspace-body workspace-loading-body" data-workspace-state="loading" data-workspace-pr="${escapeHtml(detailsKey(pr.repoFullName, pr.number))}">
       <div class="workspace-main">
         <section class="workspace-card workspace-header-card">
           <div class="workspace-header-top">
@@ -2181,9 +2328,84 @@
       ensureSelectedWorkspaceData();
     }
 
-    if (!state.selectedKey) {
+    if (state.queueMode === "compact") {
+      prewarmCompactQueueSummaries(pullRequests);
+    } else if (!state.selectedKey) {
       prewarmFirstPullRequestSummary();
     }
+
+    scheduleAdvancedMetadataLoad();
+  }
+
+  async function loadNextAdvancedMetadataBatch() {
+    const stats = currentQueueMetadataStats();
+    const batchTargets = advancedMetadataBatchTargets(stats);
+    if (!stats.total || state.advancedFiltersLoading || !batchTargets.length) {
+      return;
+    }
+
+    state.advancedFiltersLoading = true;
+    state.advancedFiltersError = "";
+    syncAdvancedFilterUi();
+
+    try {
+      const response = await fetch("/api/pull-request-metadata", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: csrfHeaders({
+          "Content-Type": "application/json"
+        }),
+        body: JSON.stringify({
+          items: batchTargets.map((pr) => ({
+            repoFullName: pr.repoFullName,
+            pullNumber: pr.number
+          }))
+        })
+      });
+      const result = await readApiResponse(response);
+      if (!response.ok) {
+        throw new Error(result?.error || "Failed to load advanced filter metadata.");
+      }
+
+      const metadataByKey = new Map((result.items || []).map((item) => [
+        detailsKey(item.repoFullName, item.pullNumber),
+        item
+      ]));
+
+      state.dashboard.pullRequests = state.dashboard.pullRequests.map((pr) => {
+        const metadata = metadataByKey.get(detailsKey(pr.repoFullName, pr.number));
+        return metadata ? { ...pr, ...metadata } : pr;
+      });
+      renderAll();
+    } catch (error) {
+      console.error(error);
+      state.advancedFiltersError = error.message;
+    } finally {
+      state.advancedFiltersLoading = false;
+      syncAdvancedFilterUi();
+      if (!state.advancedFiltersError) {
+        scheduleAdvancedMetadataLoad();
+      }
+    }
+  }
+
+  function scheduleAdvancedMetadataLoad() {
+    const stats = currentQueueMetadataStats();
+    if (
+      document.visibilityState !== "visible" ||
+      state.advancedFiltersScheduled ||
+      state.advancedFiltersLoading ||
+      !stats.total ||
+      !stats.missing.length
+    ) {
+      return;
+    }
+
+    state.advancedFiltersScheduled = true;
+    window.setTimeout(() => {
+      state.advancedFiltersScheduled = false;
+      void loadNextAdvancedMetadataBatch();
+    }, 0);
   }
 
   async function refreshDashboard(org = "all") {
@@ -2293,7 +2515,17 @@
     }
     const cacheKey = requestCacheKey(segment, repoFullName, pullNumber);
     if (!options.fresh && state.detailRequests.has(cacheKey)) {
-      return state.detailRequests.get(cacheKey);
+      const pendingRequest = state.detailRequests.get(cacheKey);
+      if (options.render === false) {
+        return pendingRequest;
+      }
+
+      return pendingRequest.then((details) => {
+        if (state.selectedKey === key) {
+          renderAll();
+        }
+        return details;
+      });
     }
 
     const startedAt = performance.now();
@@ -2440,6 +2672,7 @@
     try {
       const response = await fetch(actionPaths[action], {
         method: "POST",
+        credentials: "same-origin",
         headers: csrfHeaders({
           "Content-Type": "application/json"
         }),
@@ -2516,7 +2749,19 @@
     state.reviewPanelOpen = false;
     state.closeConfirmOpen = false;
     state.adminMergeConfirmOpen = false;
-    renderAll();
+    renderQueue();
+    renderWorkspace();
+    updateFilterSummary();
+    syncQueueModeUi();
+    syncAdvancedFilterUi();
+    syncRefreshTelemetryUi();
+
+    if (!selectedDetails()?.summaryLoaded) {
+      loadSelectedDetails();
+      return;
+    }
+
+    ensureSelectedWorkspaceData();
   });
 
   workspaceNode.addEventListener("click", (event) => {
@@ -2695,10 +2940,18 @@
     const inlineToggle = event.target.closest("[data-inline-comment-trigger], [data-inline-comment-focus]");
     if (inlineToggle) {
       const patchLine = inlineToggle.closest("[data-patch-line]");
+      const thread = patchLine?.querySelector(".patch-line-thread");
       const composer = patchLine?.querySelector("[data-inline-comment-composer]");
       const textarea = composer?.querySelector('textarea[name="body"]');
       if (composer) {
         composer.hidden = !composer.hidden;
+      }
+      if (thread) {
+        const hasComments = Boolean(thread.querySelector(".inline-comment-thread"));
+        thread.hidden = !hasComments && Boolean(composer?.hidden);
+      }
+      if (patchLine && thread) {
+        patchLine.classList.toggle("has-inline-thread", !thread.hidden);
       }
       if (composer && !composer.hidden) {
         textarea?.focus();
@@ -2708,6 +2961,8 @@
 
     const inlineCancel = event.target.closest("[data-inline-comment-cancel]");
     if (inlineCancel) {
+      const patchLine = inlineCancel.closest("[data-patch-line]");
+      const thread = patchLine?.querySelector(".patch-line-thread");
       const composer = inlineCancel.closest("[data-inline-comment-composer]");
       const statusNode = composer?.querySelector("[data-inline-comment-status]");
       const textarea = composer?.querySelector('textarea[name="body"]');
@@ -2719,6 +2974,13 @@
       }
       if (textarea) {
         textarea.value = "";
+      }
+      if (thread) {
+        const hasComments = Boolean(thread.querySelector(".inline-comment-thread"));
+        thread.hidden = !hasComments;
+      }
+      if (patchLine && thread) {
+        patchLine.classList.toggle("has-inline-thread", !thread.hidden);
       }
     }
   });
@@ -2805,6 +3067,7 @@
       try {
         const response = await fetch("/api/pull-request-inline-comment", {
           method: "POST",
+          credentials: "same-origin",
           headers: csrfHeaders({
             "Content-Type": "application/json"
           }),
@@ -2863,6 +3126,7 @@
     try {
       const response = await fetch("/api/pull-request-review", {
         method: "POST",
+        credentials: "same-origin",
         headers: csrfHeaders({
           "Content-Type": "application/json"
         }),
@@ -3027,53 +3291,6 @@
     }
   });
 
-  advancedFilterLoadNode?.addEventListener("click", async () => {
-    const stats = currentQueueMetadataStats();
-    if (!stats.total || state.advancedFiltersLoading) {
-      return;
-    }
-
-    state.advancedFiltersLoading = true;
-    state.advancedFiltersError = "";
-    syncAdvancedFilterUi();
-
-    try {
-      const response = await fetch("/api/pull-request-metadata", {
-        method: "POST",
-        headers: csrfHeaders({
-          "Content-Type": "application/json"
-        }),
-        body: JSON.stringify({
-          items: stats.missing.map((pr) => ({
-            repoFullName: pr.repoFullName,
-            pullNumber: pr.number
-          }))
-        })
-      });
-      const result = await readApiResponse(response);
-      if (!response.ok) {
-        throw new Error(result?.error || "Failed to load advanced filter metadata.");
-      }
-
-      const metadataByKey = new Map((result.items || []).map((item) => [
-        detailsKey(item.repoFullName, item.pullNumber),
-        item
-      ]));
-
-      state.dashboard.pullRequests = state.dashboard.pullRequests.map((pr) => {
-        const metadata = metadataByKey.get(detailsKey(pr.repoFullName, pr.number));
-        return metadata ? { ...pr, ...metadata } : pr;
-      });
-      renderAll();
-    } catch (error) {
-      console.error(error);
-      state.advancedFiltersError = error.message;
-    } finally {
-      state.advancedFiltersLoading = false;
-      syncAdvancedFilterUi();
-    }
-  });
-
   document.addEventListener("change", async (event) => {
     const target = event.target;
     if (!(target instanceof HTMLInputElement)) {
@@ -3088,6 +3305,12 @@
 
     if (target.name === "filter-checks") {
       state.filters.checks = new Set(checkedFilterValues("filter-checks"));
+      renderAll();
+      return;
+    }
+
+    if (target.name === "filter-assignment") {
+      state.filters.assignedToMe = target.checked;
       renderAll();
       return;
     }
@@ -3145,11 +3368,19 @@
   });
 
   if (includeAdvancedMetadataNode) {
-    includeAdvancedMetadataNode.checked = state.includeAdvancedMetadata;
+    state.includeAdvancedMetadata = true;
+    includeAdvancedMetadataNode.checked = true;
+    includeAdvancedMetadataNode.disabled = true;
     includeAdvancedMetadataNode.addEventListener("change", () => {
-      state.includeAdvancedMetadata = includeAdvancedMetadataNode.checked;
+      includeAdvancedMetadataNode.checked = true;
     });
   }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      scheduleAdvancedMetadataLoad();
+    }
+  });
 
   renderOrgFilterOptions(state.dashboard.orgOptions || [], state.filters.orgs);
   renderAll();
