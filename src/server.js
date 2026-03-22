@@ -16,6 +16,7 @@ import {
   getPullRequestSummary,
   getPullRequestWriteContext,
   mergePullRequest,
+  normalizeReviewDraftComments,
   updatePullRequestBranch,
   submitInlinePullRequestComment,
   submitPullRequestReview
@@ -32,9 +33,19 @@ import {
 import { buildAuthorizationDiagnostics } from "./authz-diagnostics.js";
 import { auditLog, logger, requestLogger } from "./logger.js";
 import { applyClientSessionState } from "./client-state.js";
+import { isMetricsRequestAuthorized } from "./metrics-auth.js";
 import { metricsContentType, metricsMiddleware, recordClientPerformanceMilestone, renderMetrics } from "./metrics.js";
-import { getPreauthConfig, hasPreauthIdentity, isPreauthBypassPath, isPreauthGroupAllowed, readPreauthIdentity } from "./preauth.js";
+import {
+  getPreauthConfig,
+  hasPreauthIdentity,
+  hasTrustedProxyProof,
+  isPreauthBypassPath,
+  isPreauthGroupAllowed,
+  readPreauthIdentity
+} from "./preauth.js";
 import { mutationAuthorizationError } from "./pull-request-auth.js";
+import { coercePullNumber, isValidPullNumber } from "./pull-number.js";
+import { buildLoginUrl, resolveReturnToFromRequest, sanitizeReturnToPath } from "./return-to.js";
 import { attachCsrfToken, helmetMiddleware, loginRateLimiter, requireCsrf, requireTrustedOrigin, telemetryRateLimiter, writeRateLimiter } from "./security.js";
 import { configureSession, regenerateSession, saveSession } from "./session.js";
 
@@ -81,6 +92,17 @@ const authEnabled = Boolean(
 if (!authEnabled) {
   throw new Error("OAuth is required. Set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, SESSION_SECRET, and APP_BASE_URL.");
 }
+
+if (!allowedGithubRepositories.size) {
+  logger.warn({
+    allowedGithubOrgsCount: allowedGithubOrgs.size
+  }, "ALLOWED_GITHUB_REPOSITORIES is empty; all repositories in allowed orgs are permitted");
+}
+
+if (preauth.isTrustedHeaderMode && !preauth.allowedGroups.size) {
+  logger.warn("PREAUTH_ALLOWED_GROUPS is empty in trusted-header mode; all authenticated workforce identities are permitted");
+}
+
 const sessionState = await configureSession(app, { authEnabled, authEnv });
 app.use(requirePreauth);
 app.use(express.static("public"));
@@ -127,6 +149,10 @@ function safeExternalUrl(value, fallback = "#") {
   }
 
   return fallback;
+}
+
+function renderGenericErrorPage(message = "An unexpected error occurred. Please try again.") {
+  return `<!DOCTYPE html><html><body><p>${esc(message)}</p></body></html>`;
 }
 
 function formatRelativeDays(days) {
@@ -305,6 +331,15 @@ function requirePreauth(req, res, next) {
     return;
   }
 
+  if (!hasTrustedProxyProof(req.headers, preauth)) {
+    auditLog(req, "access_denied", {
+      reason: "invalid_preauth_proxy_secret",
+      preauthMode: preauth.mode
+    }, "failure");
+    denyPreauth(req, res);
+    return;
+  }
+
   if (!hasPreauthIdentity(req.headers, preauth)) {
     auditLog(req, "access_denied", {
       reason: "missing_preauth_identity",
@@ -384,8 +419,18 @@ function requireAuth(req, res, next) {
     return;
   }
 
-  req.session.returnTo = req.originalUrl;
-  res.redirect("/login");
+  const returnTo = resolveReturnToFromRequest(req, { appBaseUrl: authEnv.appBaseUrl });
+  req.session.returnTo = returnTo;
+
+  if (req.path.startsWith("/api/")) {
+    res.status(401).json({
+      error: "Authentication required.",
+      loginUrl: buildLoginUrl(returnTo)
+    });
+    return;
+  }
+
+  res.redirect(buildLoginUrl(returnTo));
 }
 
 function renderLoginPage() {
@@ -516,15 +561,15 @@ function shell({ title, content, data }) {
           </div>
           <div class="header-refresh">
             <div class="header-refresh-shell">
-              <button class="theme-toggle header-refresh-toggle" type="button" data-refresh-menu-toggle aria-expanded="false" aria-haspopup="true">
+              <button class="theme-toggle header-refresh-toggle" type="button" data-refresh-menu-toggle aria-expanded="false" aria-haspopup="dialog" aria-controls="refresh-settings-menu">
                 <span class="header-refresh-gear" aria-hidden="true">⚙</span>
                 <span>Refresh settings</span>
                 <span class="header-refresh-chevron" aria-hidden="true">▾</span>
               </button>
-              <div class="header-refresh-menu" data-refresh-menu hidden>
+              <div class="header-refresh-menu" id="refresh-settings-menu" data-refresh-menu role="dialog" aria-modal="false" aria-labelledby="refresh-settings-menu-title" aria-describedby="refresh-settings-menu-subtitle" tabindex="-1" hidden>
                 <div class="header-refresh-menu-copy">
-                  <p class="header-refresh-menu-title">Refresh settings</p>
-                  <p class="header-refresh-menu-subtitle">Tune queue updates without leaving the page.</p>
+                  <p class="header-refresh-menu-title" id="refresh-settings-menu-title">Refresh settings</p>
+                  <p class="header-refresh-menu-subtitle" id="refresh-settings-menu-subtitle">Tune queue updates without leaving the page.</p>
                 </div>
                 <button class="header-refresh-action" type="button" data-refresh-now>
                   <span aria-hidden="true">↻</span>
@@ -591,59 +636,10 @@ function renderPullRequests(data) {
     content: `<section class="full-width-section">
       <section class="queue-strip table-card" data-queue-strip>
         <div class="queue-strip-header">
-          <div class="workspace-view-toggle workspace-view-toggle-sidebar" role="tablist" aria-label="Queue view mode">
-            <button class="workspace-view-toggle-button active" type="button" role="tab" aria-selected="true" data-queue-mode="expanded">
-              <span>Expanded</span>
-            </button>
-            <button class="workspace-view-toggle-button" type="button" role="tab" aria-selected="false" data-queue-mode="compact">
-              <span>Compact</span>
-            </button>
-          </div>
-          <div class="queue-header-compact-slot" data-queue-compact-slot hidden></div>
-          <div class="filter-menu-shell">
-            <button class="toolbar-chip filter-menu-toggle" type="button" data-filter-menu-toggle aria-expanded="false" aria-haspopup="true">
-              Filters
-            </button>
-            <div class="filter-menu" data-filter-menu hidden>
-              <section class="filter-section">
-                <h3>Organization</h3>
-                <div class="filter-options" data-filter-org-options>
-                  ${orgOptions}
-                </div>
-              </section>
-              <section class="filter-section filter-section-advanced">
-                <h3>Advanced</h3>
-                <p class="filter-helper-text" data-advanced-filter-helper>Advanced filters are off until metadata is loaded.</p>
-                <button class="toolbar-chip filter-load-button" type="button" data-advanced-filter-load>Load advanced filters</button>
-              </section>
-              <section class="filter-section">
-                <h3>Review</h3>
-                <div class="filter-options">
-                  ${filterOptionMarkup({ name: "filter-review", value: "approved", label: "Approved", icon: "approved", tone: "passing" })}
-                  ${filterOptionMarkup({ name: "filter-review", value: "needs review", label: "Needs review", icon: "attention", tone: "warning" })}
-                  ${filterOptionMarkup({ name: "filter-review", value: "changes requested", label: "Changes requested", icon: "changes", tone: "failing" })}
-                  ${filterOptionMarkup({ name: "filter-review", value: "draft", label: "Draft", icon: "draft", tone: "muted" })}
-                </div>
-              </section>
-              <section class="filter-section">
-                <h3>Checks</h3>
-                <div class="filter-options">
-                  ${filterOptionMarkup({ name: "filter-checks", value: "passing", label: "Passing", icon: "approved", tone: "passing" })}
-                  ${filterOptionMarkup({ name: "filter-checks", value: "pending", label: "Pending", icon: "dot", tone: "warning" })}
-                  ${filterOptionMarkup({ name: "filter-checks", value: "failing", label: "Failing", icon: "changes", tone: "failing" })}
-                  ${filterOptionMarkup({ name: "filter-checks", value: "missing", label: "Missing", icon: "dot", tone: "warning" })}
-                </div>
-              </section>
-              <section class="filter-section">
-                <h3>Sort</h3>
-                <div class="filter-options">
-                  <label class="filter-option"><input type="radio" name="filter-sort" value="last-activity" checked /><span>Last activity</span></label>
-                  <label class="filter-option"><input type="radio" name="filter-sort" value="newest" /><span>Newest</span></label>
-                  <label class="filter-option"><input type="radio" name="filter-sort" value="repo" /><span>Repository</span></label>
-                </div>
-              </section>
-            </div>
-          </div>
+          <button class="queue-summary-bar" type="button" data-queue-toggle aria-expanded="true">
+            <span class="queue-summary-label" data-queue-mode-label>Expanded</span>
+            <span class="queue-summary-chevron" data-queue-chevron aria-hidden="true">▾</span>
+          </button>
         </div>
         <div class="queue-strip-controls" data-queue-controls>
           <div class="toolbar">
@@ -651,6 +647,50 @@ function renderPullRequests(data) {
               <div class="queue-search-group">
                 <div class="queue-search-row">
                   <input class="toolbar-input toolbar-search-inline" type="search" placeholder="Search by title, description, repo, author, or branch" data-filter-search />
+                  <div class="filter-menu-shell">
+                    <button class="toolbar-chip filter-menu-toggle" type="button" data-filter-menu-toggle aria-expanded="false" aria-haspopup="dialog" aria-controls="filter-menu-panel">
+                      Filters
+                    </button>
+                    <div class="filter-menu" id="filter-menu-panel" data-filter-menu role="dialog" aria-modal="false" aria-labelledby="filter-menu-title" tabindex="-1" hidden>
+                      <section class="filter-section">
+                        <h3 id="filter-menu-title">Organization</h3>
+                        <div class="filter-options" data-filter-org-options>
+                          ${orgOptions}
+                        </div>
+                      </section>
+                      <section class="filter-section filter-section-advanced">
+                        <h3>Advanced</h3>
+                        <p class="filter-helper-text" data-advanced-filter-helper>Advanced filters are off until metadata is loaded.</p>
+                        <button class="toolbar-chip filter-load-button" type="button" data-advanced-filter-load>Load advanced filters</button>
+                      </section>
+                      <section class="filter-section">
+                        <h3>Review</h3>
+                        <div class="filter-options">
+                          ${filterOptionMarkup({ name: "filter-review", value: "approved", label: "Approved", icon: "approved", tone: "passing" })}
+                          ${filterOptionMarkup({ name: "filter-review", value: "needs review", label: "Needs review", icon: "attention", tone: "warning" })}
+                          ${filterOptionMarkup({ name: "filter-review", value: "changes requested", label: "Changes requested", icon: "changes", tone: "failing" })}
+                          ${filterOptionMarkup({ name: "filter-review", value: "draft", label: "Draft", icon: "draft", tone: "muted" })}
+                        </div>
+                      </section>
+                      <section class="filter-section">
+                        <h3>Checks</h3>
+                        <div class="filter-options">
+                          ${filterOptionMarkup({ name: "filter-checks", value: "passing", label: "Passing", icon: "approved", tone: "passing" })}
+                          ${filterOptionMarkup({ name: "filter-checks", value: "pending", label: "Pending", icon: "dot", tone: "warning" })}
+                          ${filterOptionMarkup({ name: "filter-checks", value: "failing", label: "Failing", icon: "changes", tone: "failing" })}
+                          ${filterOptionMarkup({ name: "filter-checks", value: "missing", label: "Missing", icon: "dot", tone: "warning" })}
+                        </div>
+                      </section>
+                      <section class="filter-section">
+                        <h3>Sort</h3>
+                        <div class="filter-options">
+                          <label class="filter-option"><input type="radio" name="filter-sort" value="last-activity" checked /><span>Last activity</span></label>
+                          <label class="filter-option"><input type="radio" name="filter-sort" value="newest" /><span>Newest</span></label>
+                          <label class="filter-option"><input type="radio" name="filter-sort" value="repo" /><span>Repository</span></label>
+                        </div>
+                      </section>
+                    </div>
+                  </div>
                 </div>
                 <div class="results-meta queue-results-meta" data-results-meta>${data.pullRequests.length} pull requests found</div>
               </div>
@@ -727,14 +767,19 @@ async function loadData(req, res) {
     });
   } catch (error) {
     req.log.error({ err: error }, "failed to load dashboard data");
-    res.status(500).send(`<!DOCTYPE html><html><body><pre>${esc(error.stack || error.message)}</pre></body></html>`);
+    res.status(500).send(renderGenericErrorPage());
     return null;
   }
 }
 
 app.get("/login", attachCsrfToken, (req, res) => {
+  const requestedReturnTo = sanitizeReturnToPath(req.query.returnTo, { appBaseUrl: authEnv.appBaseUrl });
+  if (requestedReturnTo) {
+    req.session.returnTo = requestedReturnTo;
+  }
+
   if (req.session?.githubAuth?.accessToken) {
-    res.redirect("/");
+    res.redirect(req.session.returnTo || "/");
     return;
   }
 
@@ -805,12 +850,13 @@ app.get("/auth/callback", loginRateLimiter, async (req, res) => {
         res.status(403).send("Your GitHub account is not allowed to use SnapReview.");
         return;
       }
-      const returnTo = req.session.returnTo || "/";
+      const returnTo = sanitizeReturnToPath(req.session.returnTo, { appBaseUrl: authEnv.appBaseUrl }) || "/";
       await regenerateSession(req);
       req.session.githubAuth = {
         accessToken: tokenJson.access_token,
         viewer
       };
+      req.session.returnTo = returnTo;
       await saveSession(req);
 
       auditLog(req, "oauth_login_success", {
@@ -885,7 +931,7 @@ app.get("/api/dashboard", requireAuth, attachCsrfToken, async (req, res) => {
 
 app.get("/api/pull-request-details", requireAuth, async (req, res) => {
   const repoFullName = req.query.repo;
-  const pullNumber = Number(req.query.number);
+  const pullNumber = coercePullNumber(req.query.number);
   const fresh = req.query.fresh === "1";
 
   if (!repoFullName || !pullNumber) {
@@ -909,7 +955,7 @@ app.get("/api/pull-request-details", requireAuth, async (req, res) => {
 
 app.get("/api/pull-request-summary", requireAuth, async (req, res) => {
   const repoFullName = req.query.repo;
-  const pullNumber = Number(req.query.number);
+  const pullNumber = coercePullNumber(req.query.number);
   const fresh = req.query.fresh === "1";
 
   if (!repoFullName || !pullNumber) {
@@ -933,7 +979,7 @@ app.get("/api/pull-request-summary", requireAuth, async (req, res) => {
 
 app.get("/api/pull-request-files", requireAuth, async (req, res) => {
   const repoFullName = req.query.repo;
-  const pullNumber = Number(req.query.number);
+  const pullNumber = coercePullNumber(req.query.number);
   const fresh = req.query.fresh === "1";
 
   if (!repoFullName || !pullNumber) {
@@ -957,7 +1003,7 @@ app.get("/api/pull-request-files", requireAuth, async (req, res) => {
 
 app.get("/api/pull-request-activity", requireAuth, async (req, res) => {
   const repoFullName = req.query.repo;
-  const pullNumber = Number(req.query.number);
+  const pullNumber = coercePullNumber(req.query.number);
   const fresh = req.query.fresh === "1";
 
   if (!repoFullName || !pullNumber) {
@@ -1052,17 +1098,9 @@ app.post("/api/pull-request-metadata", requireAuth, writeRateLimiter, requireTru
 
 app.post("/api/pull-request-review", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
   const { repo, number, action, body, comments } = req.body || {};
-  const pullNumber = Number(number);
+  const pullNumber = coercePullNumber(number);
   const allowedActions = new Set(["APPROVE", "REQUEST_CHANGES", "COMMENT"]);
-  const normalizedComments = Array.isArray(comments)
-    ? comments
-      .map((comment) => ({
-        path: String(comment?.path || ""),
-        position: Number(comment?.position),
-        body: String(comment?.body || "").trim()
-      }))
-      .filter((comment) => comment.path && comment.body && Number.isFinite(comment.position) && comment.position > 0)
-    : [];
+  const normalizedComments = normalizeReviewDraftComments(comments);
 
   if (!repo || !pullNumber || !allowedActions.has(action)) {
     res.status(400).json({ error: "Invalid review request payload." });
@@ -1145,7 +1183,7 @@ app.post("/api/pull-request-review", requireAuth, writeRateLimiter, requireTrust
 
 app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
   const { repo, number, body, commitId, path, position, line, side } = req.body || {};
-  const pullNumber = Number(number);
+  const pullNumber = coercePullNumber(number);
   const diffPosition = Number(position);
   const targetLine = Number(line);
   const normalizedBody = String(body || "").trim();
@@ -1159,7 +1197,7 @@ app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requ
     !normalizedBody ||
     !commitId ||
     !path ||
-    (!hasPosition && (!targetLine || !allowedSides.has(normalizedSide)))
+    (!hasPosition && (!isValidPullNumber(targetLine) || !allowedSides.has(normalizedSide)))
   ) {
     res.status(400).json({ error: "Invalid inline comment payload." });
     return;
@@ -1240,7 +1278,7 @@ app.post("/api/pull-request-inline-comment", requireAuth, writeRateLimiter, requ
 
 app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
   const { repo, number, mergeMethod } = req.body || {};
-  const pullNumber = Number(number);
+  const pullNumber = coercePullNumber(number);
 
   if (!repo || !pullNumber) {
     res.status(400).json({ error: "Invalid merge request payload." });
@@ -1302,7 +1340,7 @@ app.post("/api/pull-request-merge", requireAuth, writeRateLimiter, requireTruste
 
 app.post("/api/pull-request-update-branch", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
   const { repo, number, expectedHeadSha } = req.body || {};
-  const pullNumber = Number(number);
+  const pullNumber = coercePullNumber(number);
 
   if (!repo || !pullNumber) {
     res.status(400).json({ error: "Invalid update branch request payload." });
@@ -1369,7 +1407,7 @@ app.post("/api/pull-request-update-branch", requireAuth, writeRateLimiter, requi
 
 app.post("/api/pull-request-close", requireAuth, writeRateLimiter, requireTrustedOrigin, requireCsrf, async (req, res) => {
   const { repo, number } = req.body || {};
-  const pullNumber = Number(number);
+  const pullNumber = coercePullNumber(number);
 
   if (!repo || !pullNumber) {
     res.status(400).json({ error: "Invalid close request payload." });
@@ -1430,6 +1468,10 @@ app.post("/api/pull-request-close", requireAuth, writeRateLimiter, requireTruste
 });
 
 app.get("/metrics", async (req, res) => {
+  if (!isMetricsRequestAuthorized(req.headers.authorization)) {
+    return res.status(401).send("Unauthorized");
+  }
+
   res.setHeader("Content-Type", metricsContentType());
   res.send(await renderMetrics());
 });
@@ -1446,10 +1488,25 @@ app.get("/readyz", (req, res) => {
 app.get("/healthz", (req, res) => {
   const ready = readinessHealth();
   res.status(ready.ok ? 200 : 503).json({
-    ...basicHealth(),
-    ready: ready.ok,
-    checks: ready.checks
+    status: ready.ok ? "ok" : "error",
+    version: appVersion
   });
+});
+
+app.use((error, req, res, next) => {
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+
+  if (error?.type === "entity.parse.failed") {
+    req.log?.warn({ err: error }, "request body parse failed");
+    res.status(400).json({ error: "Bad request" });
+    return;
+  }
+
+  req.log?.error({ err: error }, "unhandled request error");
+  res.status(500).json({ error: "Internal server error" });
 });
 
 app.listen(port, () => {

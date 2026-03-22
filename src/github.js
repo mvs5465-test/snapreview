@@ -4,9 +4,12 @@ import { createHash } from "node:crypto";
 import { context, SpanStatusCode, trace } from "@opentelemetry/api";
 import { TtlCache } from "./cache.js";
 import { recordGithubOperation } from "./metrics.js";
+import { isValidPullNumber } from "./pull-number.js";
+import { getActionAuthorization } from "./pull-request-auth.js";
 
 const DASHBOARD_TTL_MS = Number(process.env.CACHE_TTL_MS || 2 * 60 * 1000);
-const cache = new TtlCache(DASHBOARD_TTL_MS);
+const DASHBOARD_CACHE_MAX_SIZE = Number(process.env.CACHE_MAX_SIZE || 1000);
+const cache = new TtlCache(DASHBOARD_TTL_MS, DASHBOARD_CACHE_MAX_SIZE);
 const GITHUB_MODE = (process.env.GITHUB_MODE || "ghec").toLowerCase();
 const tracer = trace.getTracer("snapreview-github");
 
@@ -255,6 +258,20 @@ function summarizeLightweightPr(issue) {
     ageDays: daysBetween(issue.created_at),
     idleDays: daysBetween(issue.updated_at),
     commentCount: issue.comments || 0
+  };
+}
+
+function buildActionAuthorizationContext(pull, repoSettings, tokenScopes) {
+  return {
+    state: pull.data.state || "open",
+    merged: Boolean(pull.data.merged),
+    draft: Boolean(pull.data.draft),
+    repoPrivate: Boolean(pull.data.base.repo?.private),
+    mergeable: pull.data.mergeable,
+    mergeableState: pull.data.mergeable_state || "unknown",
+    viewerPermissions: repoSettings.viewerPermissions,
+    preferredMergeMethod: repoSettings.preferredMergeMethod,
+    tokenScopes
   };
 }
 
@@ -529,6 +546,72 @@ function summarizeInlineComment(comment) {
   };
 }
 
+const REVIEW_COMMENT_SIDES = new Set(["LEFT", "RIGHT"]);
+
+export function normalizeReviewDraftComments(comments = []) {
+  if (!Array.isArray(comments)) {
+    return [];
+  }
+
+  return comments
+    .map((comment) => {
+      const path = String(comment?.path || "");
+      const body = String(comment?.body || "").trim();
+      const position = Number(comment?.position);
+      const line = Number(comment?.line);
+      const side = String(comment?.side || "").toUpperCase();
+
+      if (!path || !body) {
+        return null;
+      }
+
+      if (Number.isFinite(position) && position > 0) {
+        return {
+          path,
+          position,
+          body
+        };
+      }
+
+      if (isValidPullNumber(line) && REVIEW_COMMENT_SIDES.has(side)) {
+        return {
+          path,
+          line,
+          side,
+          body
+        };
+      }
+
+      return null;
+    })
+    .filter(Boolean);
+}
+
+export function serializeReviewDraftComment(comment) {
+  if (!comment || !comment.path || !comment.body) {
+    return null;
+  }
+
+  if (Number.isFinite(comment.position) && comment.position > 0) {
+    return {
+      path: comment.path,
+      position: comment.position,
+      body: comment.body
+    };
+  }
+
+  if (isValidPullNumber(comment.line) && REVIEW_COMMENT_SIDES.has(String(comment.side || "").toUpperCase())) {
+    return {
+      path: comment.path,
+      line: comment.line,
+      side: String(comment.side).toUpperCase(),
+      body: comment.body
+    };
+  }
+
+  return null;
+}
+
 function summarizeReview(review) {
   return {
     id: review.id,
@@ -651,6 +734,7 @@ export async function getPullRequestSummary(org, repoFullName, pullNumber, authT
       ]);
 
       const reviewState = summarizeReviewState(pull.data, reviews);
+      const tokenScopes = summarizeTokenScopes(pull.headers);
       let checksState = combinedStatus && checkRuns
         ? summarizeChecks(combinedStatus.data.state, checkRuns.data.check_runs)
         : "none";
@@ -690,6 +774,7 @@ export async function getPullRequestSummary(org, repoFullName, pullNumber, authT
         viewerPermissions: repoSettings.viewerPermissions,
         availableMergeMethods: repoSettings.availableMergeMethods,
         preferredMergeMethod: repoSettings.preferredMergeMethod,
+        actionAuthorization: getActionAuthorization(buildActionAuthorizationContext(pull, repoSettings, tokenScopes)),
         changedFiles: pull.data.changed_files || 0,
         summaryLoaded: true,
         filesLoaded: false,
@@ -872,6 +957,7 @@ export async function getPullRequestDetails(org, repoFullName, pullNumber, authT
       ]);
 
       const reviewState = summarizeReviewState(pull.data, reviews);
+      const tokenScopes = summarizeTokenScopes(pull.headers);
       let checksState = combinedStatus && checkRuns
         ? summarizeChecks(combinedStatus.data.state, checkRuns.data.check_runs)
         : "none";
@@ -911,6 +997,7 @@ export async function getPullRequestDetails(org, repoFullName, pullNumber, authT
         viewerPermissions: repoSettings.viewerPermissions,
         availableMergeMethods: repoSettings.availableMergeMethods,
         preferredMergeMethod: repoSettings.preferredMergeMethod,
+        actionAuthorization: getActionAuthorization(buildActionAuthorizationContext(pull, repoSettings, tokenScopes)),
         changedFiles: pull.data.changed_files || files.length,
         files: files.slice(0, 25).map(summarizeFile),
         commits: commits.map(summarizeCommit),
@@ -935,7 +1022,7 @@ export async function getPullRequestMetadataBatch(items, authToken) {
           repoFullName: String(item?.repoFullName || ""),
           pullNumber: Number(item?.pullNumber)
         }))
-        .filter((item) => item.repoFullName && Number.isFinite(item.pullNumber) && item.pullNumber > 0)
+        .filter((item) => item.repoFullName && isValidPullNumber(item.pullNumber))
       : [];
 
     if (!normalizedItems.length) {
@@ -970,6 +1057,8 @@ export async function getPullRequestWriteContext(repoFullName, pullNumber, authT
         getViewerPermissions(octokit, owner, repo)
       ]);
 
+      const tokenScopes = summarizeTokenScopes(response.headers);
+
       return {
         repoFullName,
         pullNumber,
@@ -983,7 +1072,8 @@ export async function getPullRequestWriteContext(repoFullName, pullNumber, authT
         viewerPermissions: repoSettings.viewerPermissions,
         availableMergeMethods: repoSettings.availableMergeMethods,
         preferredMergeMethod: repoSettings.preferredMergeMethod,
-        tokenScopes: summarizeTokenScopes(response.headers)
+        tokenScopes,
+        actionAuthorization: getActionAuthorization(buildActionAuthorizationContext(response, repoSettings, tokenScopes))
       };
     }
   );
@@ -1031,11 +1121,9 @@ export async function submitPullRequestReview(repoFullName, pullNumber, event, b
         pull_number: pullNumber,
         event,
         body: body || undefined,
-        comments: comments.length ? comments.map((comment) => ({
-          path: comment.path,
-          position: comment.position || undefined,
-          body: comment.body
-        })) : undefined
+        comments: comments.length
+          ? comments.map(serializeReviewDraftComment).filter(Boolean)
+          : undefined
       });
 
       return {

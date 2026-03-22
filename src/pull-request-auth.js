@@ -1,3 +1,5 @@
+import { logger } from "./logger.js";
+
 const ADMIN_ONLY_MERGEABLE_STATES = new Set(["blocked", "behind", "unstable", "has_hooks"]);
 
 export function requiredWriteScopes(context) {
@@ -8,9 +10,15 @@ export function requiredWriteScopes(context) {
   return ["repo"];
 }
 
-export function hasAnyScope(context, scopes) {
+export function hasAnyScope(context, scopes, options = {}) {
   if (!Array.isArray(context.tokenScopes) || context.tokenScopes.length === 0) {
-    return true;
+    if (!options.suppressWarning) {
+      logger.warn({
+        repoPrivate: Boolean(context.repoPrivate),
+        requiredScopes: Array.isArray(scopes) ? scopes : []
+      }, "github token scopes missing from X-OAuth-Scopes header; denying write access");
+    }
+    return false;
   }
 
   return scopes.some((scope) => context.tokenScopes.includes(scope));
@@ -42,7 +50,7 @@ export function getMergeAuthorization(context = {}) {
   };
 }
 
-export function mutationAuthorizationError(context, kind) {
+export function mutationAuthorizationError(context, kind, options = {}) {
   if (context.state !== "open" || context.merged) {
     return {
       status: 409,
@@ -50,7 +58,7 @@ export function mutationAuthorizationError(context, kind) {
     };
   }
 
-  if (!hasAnyScope(context, requiredWriteScopes(context))) {
+  if (!hasAnyScope(context, requiredWriteScopes(context), options)) {
     return {
       status: 403,
       message: `Token is missing one of the required scopes: ${requiredWriteScopes(context).join(", ")}.`
@@ -122,5 +130,28 @@ export function mutationAuthorizationError(context, kind) {
   return {
     status: 409,
     message: `GitHub reports this pull request is not mergeable in its current state (${mergeAuthorization.mergeableState}).`
+  };
+}
+
+export function getActionAuthorization(context = {}) {
+  const mergeAuthorization = getMergeAuthorization(context);
+  const closeVisible = context.state === "open" && !context.merged;
+  const updateVisible = closeVisible && String(context.mergeableState || "unknown") === "behind";
+  const authOptions = { suppressWarning: true };
+
+  return {
+    merge: {
+      visible: mergeAuthorization.visible,
+      enabled: mergeAuthorization.visible && !mutationAuthorizationError(context, "merge", authOptions),
+      adminOnly: mergeAuthorization.adminMergeEnabled
+    },
+    close: {
+      visible: closeVisible,
+      enabled: closeVisible && !mutationAuthorizationError(context, "close", authOptions)
+    },
+    update: {
+      visible: updateVisible,
+      enabled: updateVisible && !mutationAuthorizationError(context, "update", authOptions)
+    }
   };
 }

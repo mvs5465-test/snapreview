@@ -59,13 +59,12 @@ The app defends in layers. Each layer is described below with its purpose, how i
 - Kubernetes ingress controls external exposure (Phase 2+)
 - TLS termination at ingress layer — cookies and tokens never travel in plaintext over the network
 - `TRUST_PROXY` config aligns Express's view of client IPs with the actual ingress chain
-- No pod `securityContext` yet — container runs as root (see Backlog: BACK-007)
+- Helm chart defaults the pod/container `securityContext` to non-root execution, read-only root filesystem, and dropped Linux capabilities
 
 **Known gaps:**
 - Phase 1 (local Node.js) has no network-layer protection — anyone on the local network can reach it
 - TLS enforcement at ingress is a deployment assumption, not enforced by app code
 - `/metrics`, `/healthz`, `/readyz`, `/livez` are unauthenticated — reachable by anyone who can reach the server (see Backlog: BACK-001, BACK-004)
-- No pod `securityContext` (`runAsNonRoot`, `readOnlyRootFilesystem`, capability drops) in Helm chart (see BACK-021)
 - "Private URL" is not a security control — see TEST-021
 
 ---
@@ -76,18 +75,21 @@ The app defends in layers. Each layer is described below with its purpose, how i
 
 **Controls:**
 - `PREAUTH_MODE=trusted-header` enables enforcement of a trusted upstream identity header (default: `x-auth-request-user`)
+- `INGRESS_SHARED_SECRET` is required in trusted-header mode and must match the upstream proxy secret header (default header: `x-ingress-shared-secret`)
 - All normal app routes return 401 without the required header when enabled
 - `PREAUTH_ALLOWED_GROUPS` optionally adds a group-level check — the upstream groups header must contain at least one allowed group; empty = allow all authenticated identities
 - Groups parsed from header support comma, space, and semicolon delimiters — case-insensitive
 - Bypass paths (`/metrics`, `/livez`, `/readyz`, `/healthz`) always skip preauth — required for k8s probes
 - Invalid `PREAUTH_MODE` values throw at startup — no silent misconfiguration
+- Missing `INGRESS_SHARED_SECRET` in trusted-header mode throws at startup — no silent proxy-trust downgrade
 - Preauth identity (principal, email, groups) is attached to `req.preauth` for downstream audit logging
 - Session is destroyed on preauth denial (no lingering unauthenticated sessions)
 - Preauth mode, header names, and group config counts are exposed in `/readyz` for ops visibility
 - Group denial is audit-logged with `reason: "preauth_group_not_allowed"`
+- Proxy-secret denial is audit-logged with `reason: "invalid_preauth_proxy_secret"`
 
 **Known gaps:**
-- **The entire layer is only as trustworthy as the ingress**: if the app is directly reachable (bypassing the proxy), an attacker can forge `x-auth-request-user: anyone` and `x-auth-request-groups: allowed-group` to pass both gates — no cryptographic verification (see TEST-025, BACK-022)
+- Direct reachability is still a deployment concern even with the shared secret: keep the Service `ClusterIP` only, keep the secret in a Kubernetes Secret, and add a NetworkPolicy so only the ingress controller can reach the pod (see TEST-025, BACK-022)
 - `PREAUTH_ALLOWED_GROUPS=""` (default) silently means "allow all authenticated identities" — operators may assume empty = deny all, same footgun as `ALLOWED_GITHUB_REPOSITORIES` (see TEST-026, BACK-026)
 - `hasPreauthIdentity` passes if *either* principal *or* email header is present — a request with only an email and no principal passes
 - All preauth header names (`preauthIdentityHeader`, `preauthEmailHeader`, `preauthGroupsHeader`) are exposed unauthenticated in `/readyz` — tells an attacker exactly which headers to forge if they can bypass the proxy (see TEST-007, BACK-004)
@@ -172,7 +174,6 @@ Security implications of the local/prod gap:
 **Known gaps:**
 - `ALLOWED_GITHUB_REPOSITORIES=""` (the default) silently means "allow all repos in allowed orgs" — operators may assume empty = none allowed (see TEST-022, BACK-023)
 - No app-level pre-check that a user has access to a target repo before forwarding write requests to GitHub — GitHub is the sole authorization enforcement layer (see TEST-012, BACK-000)
-- Token scope check (`hasAnyScope`) silently bypasses when GitHub returns no `X-OAuth-Scopes` header — fail-open behavior (see TEST-006, BACK-006)
 - No internal second authorization layer — the app fully delegates to GitHub's permission model
 - `commitId` and `path` fields in inline comment endpoint have no local format validation (GitHub validates server-side, but defense-in-depth would add local checks)
 
@@ -190,9 +191,8 @@ Security implications of the local/prod gap:
 - All write endpoints use full middleware stack: `requireAuth` → `writeRateLimiter` → `requireTrustedOrigin` → `requireCsrf`
 
 **Known gaps:**
-- Origin check fails **open** (allows all origins) if both `APP_BASE_URL` and `ALLOWED_ORIGINS` are unset — misconfiguration silently disables this layer (see TEST-003, BACK-003)
 - If both `Origin` and `Referer` headers are absent, `requireTrustedOrigin` passes through — CSRF token check is the remaining defense in that case
-- CSRF secret falls back to a hardcoded known value if `SESSION_SECRET` is unset — startup check normally prevents this but the fallback should be made impossible (see TEST-016, BACK-007... err BACK-013)
+- CSRF secret now throws if neither `CSRF_SECRET` nor `SESSION_SECRET` is set, so this layer no longer relies on the OAuth startup guard for safety (see TEST-016, BACK-013)
 
 ---
 
@@ -218,7 +218,7 @@ Security implications of the local/prod gap:
 **Purpose:** Reject malformed or malicious inputs before they reach business logic or external APIs.
 
 **Controls:**
-- PR numbers coerced to `Number()` and validated with `Number.isFinite()`
+- PR numbers coerced to `Number()` and validated as positive safe integers
 - Review action validated against allowlist Set
 - Review side validated against `Set(["LEFT", "RIGHT"])`
 - Request body size limited to 256kb (configurable via `REQUEST_BODY_LIMIT`)
@@ -226,7 +226,6 @@ Security implications of the local/prod gap:
 - All allowlist comparisons are case-normalized (lowercase) to prevent case-variation bypass
 
 **Known gaps:**
-- No explicit positive-integer check on PR numbers — `Number.isFinite()` passes floats and very large numbers (see TEST-015, BACK-016)
 - No format validation on `commitId` or `path` in inline comment endpoint — relies on GitHub API rejection
 - No malformed-input tests for allowlist entries (null, undefined, path-traversal sequences like `../org`)
 - Dynamic testing of edge cases not yet performed
@@ -277,9 +276,8 @@ Security implications of the local/prod gap:
 - Preauth identity attached to `req.preauth` for downstream correlation
 
 **Known gaps:**
-- Dockerfile `CMD` skips `bootstrap.js` — OTel tracing not initialized in production container (see TEST-005, BACK-010)
 - No alerting defined on audit events — logs exist but no detection layer on top of them
-- `/metrics` is unauthenticated — monitoring data readable without auth (see TEST-001, BACK-001)
+- `/metrics` is unauthenticated unless `METRICS_TOKEN` is configured — monitoring data stays readable without auth in default deployments (see TEST-001, BACK-001)
 
 ---
 
@@ -303,10 +301,10 @@ Prioritized list of known security action items. Add new items when issues are f
 
 | ID | Item | Status | Ref |
 |---|---|---|---|
-| BACK-001 | Add auth or network policy to `/metrics` endpoint | `todo` ⚠️ confirmed exploitable | TEST-001 |
+| BACK-001 | Add auth or network policy to `/metrics` endpoint | `done` optional `METRICS_TOKEN` auth shipped; deployments must set it or isolate `/metrics` | TEST-001 |
 | BACK-002 | Validate Redis is auth-protected and not reachable outside cluster in Phase 2 | `todo` | TEST-017 |
-| BACK-003 | Fix origin check to fail closed when `APP_BASE_URL` + `ALLOWED_ORIGINS` both unset | `todo` | TEST-003 |
-| BACK-022 | Validate preauth header cannot be forged when app is directly reachable (bypass proxy) | `todo` | TEST-025 |
+| BACK-003 | Fix origin check to fail closed when `APP_BASE_URL` + `ALLOWED_ORIGINS` both unset | `complete` | TEST-003 |
+| BACK-022 | Validate preauth header cannot be forged when app is directly reachable (bypass proxy) | `todo` (app-side shared-secret check landed; Phase 2/3 deployment validation still required) | TEST-025 |
 | BACK-023 | Document or warn that empty `ALLOWED_GITHUB_REPOSITORIES` permits all repos in allowed orgs | `todo` | TEST-022 |
 | BACK-026 | Document or warn that empty `PREAUTH_ALLOWED_GROUPS` permits all authenticated preauth identities | `todo` | TEST-026 |
 
@@ -318,14 +316,14 @@ Prioritized list of known security action items. Add new items when issues are f
 |---|---|---|---|
 | BACK-004 | Strip sensitive config fields (preauth header names, session config) from `/healthz` and `/readyz` | `todo` ⚠️ confirmed exploitable | TEST-007 |
 | BACK-005 | Validate rate limiter trust proxy config — confirm IP spoofing via `X-Forwarded-For` is not possible in Phase 2 | `todo` (safe locally, retest Phase 2) | TEST-014 |
-| BACK-006 | Fix `hasAnyScope` to fail closed when `X-OAuth-Scopes` header is absent | `todo` | TEST-006 |
+| BACK-006 | Fix `hasAnyScope` to fail closed when `X-OAuth-Scopes` header is absent | `complete` | TEST-006 |
 | BACK-007 | Add `USER node` to Dockerfile | `todo` | TEST-004 |
-| BACK-008 | Fix Dockerfile `CMD` to use `bootstrap.js` | `todo` | TEST-005 |
-| BACK-009 | Replace `error.stack` in 500 responses with a generic message | `todo` ⚠️ confirmed exploitable — stack traces exposed on malformed JSON body | TEST-002 |
-| BACK-010 | Confirm OTel tracing initializes correctly after fixing Dockerfile CMD | `todo` | TEST-005 |
+| BACK-008 | Fix Dockerfile `CMD` to use `bootstrap.js` | `done` | TEST-005 |
+| BACK-009 | Replace `error.stack` in 500 responses with a generic message | `done` ✓ generic 400/500 responses now replace stack traces in client responses | TEST-002 |
+| BACK-010 | Confirm OTel tracing initializes correctly after fixing Dockerfile CMD | `done` | TEST-005 |
 | BACK-011 | Confirm HTTPS enforced at ingress in Phase 2 deployment | `todo` | TEST-018 |
 | BACK-012 | Validate GitHub OAuth client secret injection path in Phase 2 | `todo` | TEST-019 |
-| BACK-021 | Add pod `securityContext` to Helm chart (`runAsNonRoot`, `readOnlyRootFilesystem`, drop capabilities) | `todo` | TEST-004 |
+| BACK-021 | Add pod `securityContext` to Helm chart (`runAsNonRoot`, `readOnlyRootFilesystem`, drop capabilities) | `complete` | TEST-004 |
 
 ---
 
@@ -333,9 +331,9 @@ Prioritized list of known security action items. Add new items when issues are f
 
 | ID | Item | Status | Ref |
 |---|---|---|---|
-| BACK-013 | Fix CSRF secret fallback to throw instead of using hardcoded string | `todo` (fallback confirmed unreachable at runtime) | TEST-016 |
-| BACK-014 | Add explicit `escapeHtml(label)` to markdown `renderInline` link labels | `todo` | TEST-009 |
-| BACK-015 | Add max-size eviction to `TtlCache` | `todo` | TEST-008 |
+| BACK-013 | Fix CSRF secret fallback to throw instead of using hardcoded string | `done` ✓ fixed in code and covered by regression test | TEST-016 |
+| BACK-014 | Add explicit `escapeHtml(label)` to markdown `renderInline` link labels | `done` | TEST-009 |
+| BACK-015 | Add max-size eviction to `TtlCache` | `done` | TEST-008 |
 | BACK-016 | Add explicit positive-integer check to PR number validation | `todo` ⚠️ confirmed — negatives/floats/large ints reach GitHub API | TEST-015 |
 | BACK-017 | Consider switching base image to distroless Node for reduced attack surface | `todo` | — |
 | BACK-018 | Test `ALLOWED_GITHUB_USERS` allowlist for bypass edge cases | `todo` | TEST-020 |

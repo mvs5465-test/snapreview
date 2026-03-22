@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mutationAuthorizationError, requiredWriteScopes } from "../src/pull-request-auth.js";
+import { logger } from "../src/logger.js";
+import {
+  getActionAuthorization,
+  hasAnyScope,
+  mutationAuthorizationError,
+  requiredWriteScopes
+} from "../src/pull-request-auth.js";
 
 function baseContext(overrides = {}) {
   return {
@@ -90,6 +96,44 @@ test("close still only requires write permission and valid scope", () => {
   assert.equal(error, null);
 });
 
+test("action authorization disables close when the viewer cannot write", () => {
+  const authorization = getActionAuthorization(baseContext({
+    viewerPermissions: {
+      pull: true,
+      canWrite: false,
+      admin: false
+    }
+  }));
+
+  assert.deepEqual(authorization.close, {
+    visible: true,
+    enabled: false
+  });
+});
+
+test("action authorization disables merge and update when token scopes are missing", () => {
+  const authorization = getActionAuthorization(baseContext({
+    mergeableState: "behind",
+    tokenScopes: undefined
+  }));
+
+  assert.deepEqual(authorization, {
+    merge: {
+      visible: true,
+      enabled: false,
+      adminOnly: false
+    },
+    close: {
+      visible: true,
+      enabled: false
+    },
+    update: {
+      visible: true,
+      enabled: false
+    }
+  });
+});
+
 test("update branch requires the pull request to be behind base", () => {
   const error = mutationAuthorizationError(baseContext({
     mergeableState: "clean"
@@ -118,5 +162,33 @@ test("known scope mismatches are rejected before write actions", () => {
   assert.deepEqual(error, {
     status: 403,
     message: "Token is missing one of the required scopes: public_repo, repo."
+  });
+});
+
+test("missing token scopes fail closed and emit a warning", () => {
+  const originalWarn = logger.warn;
+  const warnings = [];
+  logger.warn = (...args) => warnings.push(args);
+
+  try {
+    assert.equal(hasAnyScope(baseContext({
+      tokenScopes: undefined
+    }), ["repo"]), false);
+  } finally {
+    logger.warn = originalWarn;
+  }
+
+  assert.equal(warnings.length, 1);
+  assert.match(String(warnings[0][1]), /denying write access/i);
+});
+
+test("write actions are rejected when GitHub omits token scopes", () => {
+  const error = mutationAuthorizationError(baseContext({
+    tokenScopes: undefined
+  }), "merge");
+
+  assert.deepEqual(error, {
+    status: 403,
+    message: "Token is missing one of the required scopes: repo."
   });
 });

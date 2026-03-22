@@ -13,8 +13,9 @@ The app loads local secrets from `~/.secrets/snapreview.json` or `~/.secrets/sna
 
 Production deployments are expected to run behind HTTPS with OAuth enabled. The current chart defaults assume proxy-terminated TLS, secure cookies, and Redis-backed sessions.
 Access is deny-by-default until `ALLOWED_GITHUB_USERS` is configured with explicit GitHub logins.
-Repository access can be narrowed further with `ALLOWED_GITHUB_ORGS` and `ALLOWED_GITHUB_REPOSITORIES`.
-Optional workforce pre-auth can be enabled with `PREAUTH_MODE=trusted-header` behind `oauth2-proxy` or a similar trusted ingress layer, and narrowed further with `PREAUTH_ALLOWED_GROUPS`.
+Repository access can be narrowed further with `ALLOWED_GITHUB_ORGS` and `ALLOWED_GITHUB_REPOSITORIES`. If `ALLOWED_GITHUB_REPOSITORIES` is left empty, SnapReview permits every repository inside the allowed org set.
+Optional workforce pre-auth can be enabled with `PREAUTH_MODE=trusted-header` behind `oauth2-proxy` or a similar trusted ingress layer, and narrowed further with `PREAUTH_ALLOWED_GROUPS`. If `PREAUTH_ALLOWED_GROUPS` is left empty in trusted-header mode, every authenticated upstream identity is permitted through the group gate.
+`/metrics` can optionally require `Authorization: Bearer <token>` when `METRICS_TOKEN` is set.
 
 ## Local Running
 
