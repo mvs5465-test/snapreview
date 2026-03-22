@@ -591,10 +591,59 @@ function renderPullRequests(data) {
     content: `<section class="full-width-section">
       <section class="queue-strip table-card" data-queue-strip>
         <div class="queue-strip-header">
-          <button class="queue-summary-bar" type="button" data-queue-toggle aria-expanded="true">
-            <span class="queue-summary-label" data-queue-mode-label>Expanded</span>
-            <span class="queue-summary-chevron" data-queue-chevron aria-hidden="true">▾</span>
-          </button>
+          <div class="workspace-view-toggle workspace-view-toggle-sidebar" role="tablist" aria-label="Queue view mode">
+            <button class="workspace-view-toggle-button active" type="button" role="tab" aria-selected="true" data-queue-mode="expanded">
+              <span>Expanded</span>
+            </button>
+            <button class="workspace-view-toggle-button" type="button" role="tab" aria-selected="false" data-queue-mode="compact">
+              <span>Compact</span>
+            </button>
+          </div>
+          <div class="queue-header-compact-slot" data-queue-compact-slot hidden></div>
+          <div class="filter-menu-shell">
+            <button class="toolbar-chip filter-menu-toggle" type="button" data-filter-menu-toggle aria-expanded="false" aria-haspopup="true">
+              Filters
+            </button>
+            <div class="filter-menu" data-filter-menu hidden>
+              <section class="filter-section">
+                <h3>Organization</h3>
+                <div class="filter-options" data-filter-org-options>
+                  ${orgOptions}
+                </div>
+              </section>
+              <section class="filter-section filter-section-advanced">
+                <h3>Advanced</h3>
+                <p class="filter-helper-text" data-advanced-filter-helper>Advanced filters are off until metadata is loaded.</p>
+                <button class="toolbar-chip filter-load-button" type="button" data-advanced-filter-load>Load advanced filters</button>
+              </section>
+              <section class="filter-section">
+                <h3>Review</h3>
+                <div class="filter-options">
+                  ${filterOptionMarkup({ name: "filter-review", value: "approved", label: "Approved", icon: "approved", tone: "passing" })}
+                  ${filterOptionMarkup({ name: "filter-review", value: "needs review", label: "Needs review", icon: "attention", tone: "warning" })}
+                  ${filterOptionMarkup({ name: "filter-review", value: "changes requested", label: "Changes requested", icon: "changes", tone: "failing" })}
+                  ${filterOptionMarkup({ name: "filter-review", value: "draft", label: "Draft", icon: "draft", tone: "muted" })}
+                </div>
+              </section>
+              <section class="filter-section">
+                <h3>Checks</h3>
+                <div class="filter-options">
+                  ${filterOptionMarkup({ name: "filter-checks", value: "passing", label: "Passing", icon: "approved", tone: "passing" })}
+                  ${filterOptionMarkup({ name: "filter-checks", value: "pending", label: "Pending", icon: "dot", tone: "warning" })}
+                  ${filterOptionMarkup({ name: "filter-checks", value: "failing", label: "Failing", icon: "changes", tone: "failing" })}
+                  ${filterOptionMarkup({ name: "filter-checks", value: "missing", label: "Missing", icon: "dot", tone: "warning" })}
+                </div>
+              </section>
+              <section class="filter-section">
+                <h3>Sort</h3>
+                <div class="filter-options">
+                  <label class="filter-option"><input type="radio" name="filter-sort" value="last-activity" checked /><span>Last activity</span></label>
+                  <label class="filter-option"><input type="radio" name="filter-sort" value="newest" /><span>Newest</span></label>
+                  <label class="filter-option"><input type="radio" name="filter-sort" value="repo" /><span>Repository</span></label>
+                </div>
+              </section>
+            </div>
+          </div>
         </div>
         <div class="queue-strip-controls" data-queue-controls>
           <div class="toolbar">
@@ -602,50 +651,6 @@ function renderPullRequests(data) {
               <div class="queue-search-group">
                 <div class="queue-search-row">
                   <input class="toolbar-input toolbar-search-inline" type="search" placeholder="Search by title, description, repo, author, or branch" data-filter-search />
-                  <div class="filter-menu-shell">
-                    <button class="toolbar-chip filter-menu-toggle" type="button" data-filter-menu-toggle aria-expanded="false" aria-haspopup="true">
-                      Filters
-                    </button>
-                    <div class="filter-menu" data-filter-menu hidden>
-                      <section class="filter-section">
-                        <h3>Organization</h3>
-                        <div class="filter-options" data-filter-org-options>
-                          ${orgOptions}
-                        </div>
-                      </section>
-                      <section class="filter-section filter-section-advanced">
-                        <h3>Advanced</h3>
-                        <p class="filter-helper-text" data-advanced-filter-helper>Advanced filters are off until metadata is loaded.</p>
-                        <button class="toolbar-chip filter-load-button" type="button" data-advanced-filter-load>Load advanced filters</button>
-                      </section>
-                      <section class="filter-section">
-                        <h3>Review</h3>
-                        <div class="filter-options">
-                          ${filterOptionMarkup({ name: "filter-review", value: "approved", label: "Approved", icon: "approved", tone: "passing" })}
-                          ${filterOptionMarkup({ name: "filter-review", value: "needs review", label: "Needs review", icon: "attention", tone: "warning" })}
-                          ${filterOptionMarkup({ name: "filter-review", value: "changes requested", label: "Changes requested", icon: "changes", tone: "failing" })}
-                          ${filterOptionMarkup({ name: "filter-review", value: "draft", label: "Draft", icon: "draft", tone: "muted" })}
-                        </div>
-                      </section>
-                      <section class="filter-section">
-                        <h3>Checks</h3>
-                        <div class="filter-options">
-                          ${filterOptionMarkup({ name: "filter-checks", value: "passing", label: "Passing", icon: "approved", tone: "passing" })}
-                          ${filterOptionMarkup({ name: "filter-checks", value: "pending", label: "Pending", icon: "dot", tone: "warning" })}
-                          ${filterOptionMarkup({ name: "filter-checks", value: "failing", label: "Failing", icon: "changes", tone: "failing" })}
-                          ${filterOptionMarkup({ name: "filter-checks", value: "missing", label: "Missing", icon: "dot", tone: "warning" })}
-                        </div>
-                      </section>
-                      <section class="filter-section">
-                        <h3>Sort</h3>
-                        <div class="filter-options">
-                          <label class="filter-option"><input type="radio" name="filter-sort" value="last-activity" checked /><span>Last activity</span></label>
-                          <label class="filter-option"><input type="radio" name="filter-sort" value="newest" /><span>Newest</span></label>
-                          <label class="filter-option"><input type="radio" name="filter-sort" value="repo" /><span>Repository</span></label>
-                        </div>
-                      </section>
-                    </div>
-                  </div>
                 </div>
                 <div class="results-meta queue-results-meta" data-results-meta>${data.pullRequests.length} pull requests found</div>
               </div>

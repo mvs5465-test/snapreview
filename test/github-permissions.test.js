@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { summarizeRepoMergeMethods } from "../src/github.js";
+import { isIgnorableBranchProtectionError, summarizeRepoMergeMethods } from "../src/github.js";
 
 function summarizeViewerPermissions(permissions = {}) {
   permissions = permissions || {};
@@ -67,4 +67,18 @@ test("merge methods report no preferred mode when all repo merge modes are disab
     availableMergeMethods: [],
     preferredMergeMethod: null
   });
+});
+
+test("unsupported branch protection responses are treated as ignorable", () => {
+  assert.equal(isIgnorableBranchProtectionError({
+    status: 403,
+    message: "Upgrade to GitHub Pro or make this repository public to enable this feature."
+  }), true);
+});
+
+test("non-branch-protection 403 responses are not treated as ignorable", () => {
+  assert.equal(isIgnorableBranchProtectionError({
+    status: 403,
+    message: "Resource not accessible by integration"
+  }), false);
 });

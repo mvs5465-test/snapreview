@@ -103,6 +103,26 @@ function summarizeChecks(combinedState, checkRuns) {
   return combinedState === "success" ? "passing" : "none";
 }
 
+export function isIgnorableBranchProtectionError(error) {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+
+  const status = Number(error.status || error.response?.status || 0);
+
+  if (status === 404) {
+    return true;
+  }
+
+  if (status !== 403) {
+    return false;
+  }
+
+  const message = String(error.message || error.response?.data?.message || "");
+  const documentationUrl = String(error.response?.data?.documentation_url || "");
+  return /branch protection|get-branch-protection|enable this feature|upgrade to github pro/i.test(`${message} ${documentationUrl}`);
+}
+
 async function getRequiredChecks(octokit, owner, repo, branch, cacheByBranch) {
   const cacheKey = `${owner}/${repo}:${branch}`;
   if (cacheByBranch.has(cacheKey)) {
@@ -124,8 +144,14 @@ async function getRequiredChecks(octokit, owner, repo, branch, cacheByBranch) {
     cacheByBranch.set(cacheKey, value);
     return value;
   } catch (error) {
-    if (error.status === 404) {
+    if (isIgnorableBranchProtectionError(error)) {
       const value = { count: 0 };
+      console.warn("snapreview: falling back to zero required checks because branch protection is unavailable", {
+        owner,
+        repo,
+        branch,
+        status: error.status || error.response?.status || null
+      });
       cacheByBranch.set(cacheKey, value);
       return value;
     }

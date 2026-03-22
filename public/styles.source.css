@@ -254,6 +254,10 @@
     @apply border-success/20 bg-success/10 text-success;
   }
 
+  .header-refresh-status.is-failure {
+    @apply border-error/20 bg-error/10 text-error;
+  }
+
   .header-refresh-dot {
     @apply h-2 w-2 rounded-full bg-current;
   }
@@ -364,21 +368,29 @@
     @apply mb-4;
   }
 
+  .queue-strip-header {
+    @apply grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3;
+  }
+
+  .queue-strip-header .workspace-view-toggle-sidebar {
+    @apply w-auto shrink-0;
+  }
+
+  .queue-strip-header .workspace-view-toggle-button {
+    @apply min-w-[7.5rem];
+  }
+
   .queue-strip.compact .queue-strip-controls,
   .queue-strip.compact .queue-strip-footer {
     display: none;
   }
 
-  .queue-summary-bar {
-    @apply inline-flex items-center gap-3 rounded-full border border-base-300 bg-base-200 px-4 py-2 text-sm font-semibold text-base-content transition hover:border-primary/30 hover:bg-base-100;
-  }
-
-  .queue-summary-label {
-    @apply inline-flex items-center rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.12em] text-primary;
+  .queue-header-compact-slot {
+    @apply flex min-w-0 justify-center;
   }
 
   .queue-search-row {
-    @apply flex flex-col gap-3 rounded-3xl border border-base-300 bg-base-200/70 p-3 lg:flex-row lg:items-center;
+    @apply flex flex-col gap-3 rounded-3xl border border-base-300 bg-base-200/70 p-3;
   }
 
   .toolbar {
@@ -445,7 +457,7 @@
   }
 
   .queue-item {
-    @apply min-w-60 p-4 hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-md;
+    @apply min-w-60 p-4 hover:border-primary/30 hover:shadow-md;
     scroll-snap-align: start;
   }
 
@@ -480,25 +492,84 @@
     @apply flex flex-wrap gap-2;
   }
 
+  .queue-state-cluster-compact {
+    @apply gap-1.5;
+  }
+
   .queue-state-icon {
     @apply inline-flex h-9 w-9 items-center justify-center rounded-2xl border border-base-300 bg-base-200;
   }
 
-  .queue-compact-bar {
-    @apply grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1fr)_auto];
+  .queue-state-icon.tone-open,
+  .queue-state-icon.tone-passing,
+  .queue-state-icon.tone-approval {
+    @apply border-success/20 bg-success/15 text-success;
   }
 
+  .queue-state-icon.tone-warning,
+  .queue-state-icon.tone-pending {
+    @apply border-warning/20 bg-warning/15 text-warning;
+  }
+
+  .queue-state-icon.tone-danger,
+  .queue-state-icon.tone-failing,
+  .queue-state-icon.tone-changes {
+    @apply border-error/20 bg-error/15 text-error;
+  }
+
+  .queue-state-icon.tone-neutral,
+  .queue-state-icon.tone-muted,
+  .queue-state-icon.tone-comment,
+  .queue-state-icon.tone-commit {
+    @apply border-base-300 bg-base-200 text-base-content/70;
+  }
+
+  .queue-compact-panel {
+    @apply grid w-full max-w-full grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-2;
+  }
+
+  .queue-compact-nav,
+  .queue-compact-current,
   .queue-compact-slot,
   .file-nav-item {
     @apply grid gap-1 p-3;
   }
 
-  .queue-compact-slot.empty {
-    @apply border-dashed bg-base-200 text-base-content/50 shadow-none;
+  .queue-compact-nav,
+  .queue-compact-current {
+    @apply rounded-full border border-base-300 bg-base-100 text-base-content shadow-sm transition;
+  }
+
+  .queue-compact-nav {
+    @apply inline-flex h-10 w-10 items-center justify-center gap-0 p-0 hover:border-primary/30 hover:bg-base-200 disabled:cursor-default disabled:opacity-35 disabled:hover:border-base-300 disabled:hover:bg-base-100;
+  }
+
+  .queue-compact-current {
+    @apply grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2 hover:border-primary/30 hover:bg-base-200;
+  }
+
+  .queue-compact-current-copy {
+    @apply grid min-w-0 gap-0.5 text-left;
+  }
+
+  .queue-compact-current .queue-compact-meta {
+    @apply whitespace-nowrap text-[0.72rem] font-semibold uppercase tracking-[0.14em] text-base-content/55;
+  }
+
+  .queue-compact-current .queue-compact-title {
+    @apply block min-w-0 truncate text-sm font-semibold text-base-content;
+  }
+
+  .queue-state-cluster-compact {
+    @apply shrink-0;
+  }
+
+  .queue-compact-current .queue-state-icon {
+    @apply h-6 w-6 rounded-full;
   }
 
   .queue-compact-progress {
-    @apply self-center justify-self-end rounded-full border border-base-300 px-4 py-2 text-sm font-semibold text-base-content/75;
+    @apply inline-flex h-10 items-center rounded-full border border-base-300 px-3 py-2 text-sm font-semibold text-base-content/75;
   }
 
   .queue-strip-footer {
@@ -522,22 +593,38 @@
     @apply inline-flex items-center gap-2 rounded-full border-0 px-3 py-1.5 text-sm font-medium;
   }
 
+  .workspace-status-badges .badge.passing,
   .badge.passing {
-    @apply bg-success/15 text-success;
+    @apply border border-success/20 bg-success/15 text-success;
   }
 
+  .workspace-status-badges .badge.failing,
   .badge.failing {
-    @apply bg-error/15 text-error;
+    @apply border border-error/20 bg-error/15 text-error;
   }
 
+  .workspace-status-badges .badge.pending,
+  .workspace-status-badges .badge.missing,
   .badge.pending,
   .badge.missing {
-    @apply bg-warning/15 text-warning;
+    @apply border border-warning/20 bg-warning/15 text-warning;
   }
 
+  .workspace-status-badges .badge.neutral,
+  .workspace-status-badges .badge.muted,
   .badge.neutral,
   .badge.muted {
-    @apply bg-base-300 text-base-content/70;
+    @apply border border-base-300 bg-base-300 text-base-content/70;
+  }
+
+  .workspace-status-badges .badge.open,
+  .badge.open {
+    @apply border border-success/20 bg-success/15 text-success;
+  }
+
+  .workspace-status-badges .badge .octicon,
+  .badge .octicon {
+    @apply text-current;
   }
 
   .octicon,
@@ -651,6 +738,10 @@
     @apply grid w-full gap-3 md:w-[20rem];
   }
 
+  .workspace-header-actions {
+    @apply min-w-0 shrink-0 flex-col items-stretch gap-3 md:w-[26rem];
+  }
+
   .workspace-action-rail {
     @apply grid gap-3;
   }
@@ -694,6 +785,10 @@
   .workspace-readiness-inline,
   .workspace-action-status {
     @apply mt-3 rounded-2xl border border-base-300 bg-base-200/70 px-4 py-3 text-sm;
+  }
+
+  .workspace-readiness-inline {
+    @apply mt-0;
   }
 
   .tone-success,
@@ -787,7 +882,7 @@
   }
 
   .patch-line {
-    @apply grid grid-cols-[4.75rem_minmax(0,1fr)_2.25rem] border-b border-base-300/60 text-sm;
+    @apply grid grid-cols-[4.75rem_minmax(0,1fr)_2rem] border-b border-base-300/60 text-sm;
   }
 
   .patch-line:last-child {
@@ -803,7 +898,7 @@
   }
 
   .patch-line-code {
-    @apply flex min-w-0 items-start gap-3 px-3 py-2 text-left font-mono text-sm;
+    @apply flex min-w-0 items-start gap-2 px-3 py-2 text-left font-mono text-sm leading-6;
   }
 
   .patch-line-symbol {
@@ -828,22 +923,27 @@
 
   .inline-comment-trigger,
   .inline-comment-trigger-spacer {
-    @apply m-2 self-start;
+    @apply m-1 self-start;
   }
 
   .inline-comment-trigger {
-    @apply inline-flex h-8 w-8 items-center justify-center rounded-full border border-base-300 bg-base-100 text-base-content/70 transition hover:border-primary/30 hover:bg-base-200;
+    @apply pointer-events-none inline-flex h-7 w-7 items-center justify-center rounded-full border border-base-300 bg-base-100 text-base-content/70 opacity-0 transition hover:border-primary/30 hover:bg-base-200;
+  }
+
+  .patch-line:hover .inline-comment-trigger,
+  .patch-line:focus-within .inline-comment-trigger {
+    @apply pointer-events-auto opacity-100;
   }
 
   .inline-comment-thread,
   .patch-line-thread {
-    @apply col-span-3 grid gap-3 px-3 pb-3 md:pl-[6rem];
+    @apply col-span-3 grid gap-2 px-3 pb-2 md:pl-[5.25rem];
   }
 
   .inline-comment-card,
   .inline-comment-composer,
   .pending-comment-card {
-    @apply p-4 shadow-sm;
+    @apply max-w-4xl p-3 shadow-sm;
   }
 
   .inline-comment-avatar {
@@ -1035,8 +1135,36 @@
     @apply px-3 py-4;
   }
 
-  .queue-compact-bar {
-    @apply grid-cols-1;
+  .queue-strip-header {
+    @apply grid-cols-[minmax(0,1fr)_auto] gap-2;
+  }
+
+  .queue-strip-header .workspace-view-toggle-sidebar {
+    @apply col-span-2;
+  }
+
+  .queue-header-compact-slot {
+    @apply justify-start;
+  }
+
+  .queue-compact-panel {
+    @apply grid-cols-[auto_minmax(0,1fr)_auto];
+  }
+
+  .queue-compact-progress {
+    @apply hidden;
+  }
+
+  .queue-compact-current {
+    @apply gap-2 px-3;
+  }
+
+  .queue-compact-current .queue-state-cluster-compact {
+    @apply gap-1;
+  }
+
+  .queue-compact-current .queue-state-icon {
+    @apply h-5 w-5;
   }
 
   .patch-line {

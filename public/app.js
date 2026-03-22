@@ -34,6 +34,7 @@
   const queueControlsNode = document.querySelector("[data-queue-controls]");
   const queueBodyNode = document.querySelector("[data-queue-body]");
   const queueFooterNode = document.querySelector("[data-queue-footer]");
+  const queueCompactSlotNode = document.querySelector("[data-queue-compact-slot]");
   const refreshSelectNode = document.querySelector("[data-refresh-select]");
   const refreshNowNode = document.querySelector("[data-refresh-now]");
   const refreshMenuToggleNode = document.querySelector("[data-refresh-menu-toggle]");
@@ -66,6 +67,8 @@
     review: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 2A1.75 1.75 0 0 0 0 3.75v6.5C0 11.216.784 12 1.75 12H4.5v3.25a.75.75 0 0 0 1.238.57L9.8 12h4.45A1.75 1.75 0 0 0 16 10.25v-6.5A1.75 1.75 0 0 0 14.25 2H1.75Zm0 1.5h12.5a.25.25 0 0 1 .25.25v6.5a.25.25 0 0 1-.25.25H9.5a.75.75 0 0 0-.52.21L6 13.44V11.25a.75.75 0 0 0-.75-.75h-3.5a.25.25 0 0 1-.25-.25v-6.5a.25.25 0 0 1 .25-.25Z"></path></svg>',
     checks: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0a5.5 5.5 0 0 0-5.236 7.178c.11.354.034.74-.166 1.05L1.13 10.64a1.75 1.75 0 0 0 1.48 2.69h1.741a.75.75 0 0 1 .62.328l1.246 1.869A1.75 1.75 0 0 0 9.136 15h1.364A5.5 5.5 0 0 0 8 0Zm3.28 6.28-3.25 3.25a.75.75 0 0 1-1.06 0L5.22 7.78a.75.75 0 0 1 1.06-1.06L7.5 7.94l2.72-2.72a.75.75 0 0 1 1.06 1.06Z"></path></svg>',
     dot: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.5"></circle></svg>',
+    chevronLeft: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.78 3.22a.75.75 0 0 1 0 1.06L6.06 8l3.72 3.72a.75.75 0 1 1-1.06 1.06L4.47 8.53a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0Z"></path></svg>',
+    chevronRight: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 1 1-1.06-1.06L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"></path></svg>',
     comment: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 2A1.75 1.75 0 0 0 0 3.75v6.5C0 11.216.784 12 1.75 12H4.5v3.25a.75.75 0 0 0 1.238.57L9.8 12h4.45A1.75 1.75 0 0 0 16 10.25v-6.5A1.75 1.75 0 0 0 14.25 2H1.75Z"></path></svg>',
     clock: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM3 8a5 5 0 1 1 5 5 5 5 0 0 1-5-5Zm5.75-2.5a.75.75 0 0 0-1.5 0v2.69l-1.72 1.72a.75.75 0 1 0 1.06 1.06l1.94-1.94a.75.75 0 0 0 .22-.53V5.5Z"></path></svg>',
     code: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.78 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 1 1-1.06-1.06L13.47 8 9.78 4.28a.75.75 0 0 1 0-1.06Zm-3.56 0a.75.75 0 0 1 0 1.06L2.53 8l3.69 3.72a.75.75 0 1 1-1.06 1.06L.91 8.53a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0Z"></path></svg>'
@@ -235,10 +238,11 @@
       case "changes requested":
       case "failing":
         return "badge failing";
-      case "needs review":
       case "pending":
+        return "badge pending";
+      case "needs review":
       case "missing":
-        return "badge warning";
+        return "badge missing";
       case "draft":
         return "badge pending";
       case "none":
@@ -316,7 +320,11 @@
   }
 
   function renderStateBadge(item) {
-    const badgeTone = item.tone === "neutral" ? "neutral" : item.tone;
+    const badgeTone = item.tone === "warning"
+      ? "pending"
+      : item.tone === "neutral"
+        ? "neutral"
+        : item.tone;
     return `<span class="badge ${badgeTone}"><span class="octicon">${item.icon}</span>${escapeHtml(item.label)}</span>`;
   }
 
@@ -715,15 +723,7 @@
     const key = detailsKey(pr.repoFullName, pr.number);
     const selected = key === state.selectedKey;
     const orgName = pr.repoFullName.split("/")[0];
-    const lifecycle = lifecycleIcon("open", pr.draft);
-    const stateIcons = [renderStateIcon(lifecycle)];
-
-    if (pr.reviewState) {
-      stateIcons.push(renderStateIcon(reviewIcon(pr.reviewState)));
-    }
-    if (pr.checksState) {
-      stateIcons.push(renderStateIcon(checksIcon(pr.checksState)));
-    }
+    const stateIcons = stateIconsForPr(pr);
 
     return `<button class="queue-item${selected ? " selected" : ""}" type="button" data-select-pr data-repo-full-name="${escapeHtml(pr.repoFullName)}" data-pr-number="${pr.number}" aria-pressed="${selected ? "true" : "false"}">
       <div class="queue-item-top">
@@ -742,18 +742,35 @@
     </button>`;
   }
 
-  function renderCompactQueueItem(pr, label, selected = false) {
-    if (!pr) {
-      return `<div class="queue-compact-slot empty">
-        <span class="queue-compact-label">${escapeHtml(label)}</span>
-        <span class="queue-compact-title">None</span>
-      </div>`;
+  function stateIconsForPr(pr, { compact = false } = {}) {
+    const key = detailsKey(pr.repoFullName, pr.number);
+    const details = state.detailsCache.get(key);
+    const lifecycle = lifecycleIcon("open", pr.draft);
+    const stateIcons = [renderStateIcon(lifecycle)];
+    const reviewState = details?.summaryLoaded ? (details.reviewState || pr.reviewState) : pr.reviewState;
+    const checksState = details?.summaryLoaded ? (details.checksState || pr.checksState) : pr.checksState;
+
+    if (compact && !details?.summaryLoaded && !pr.reviewState && !pr.checksState) {
+      return stateIcons;
     }
 
-    return `<button class="queue-compact-slot${selected ? " selected" : ""}" type="button" data-select-pr data-repo-full-name="${escapeHtml(pr.repoFullName)}" data-pr-number="${pr.number}">
-      <span class="queue-compact-label">${escapeHtml(label)}</span>
-      <span class="queue-compact-title">${escapeHtml(pr.title)}</span>
-      <span class="queue-compact-meta">${escapeHtml(pr.repo)} #${pr.number}</span>
+    if (reviewState) {
+      stateIcons.push(renderStateIcon(reviewIcon(reviewState)));
+    }
+    if (checksState) {
+      stateIcons.push(renderStateIcon(checksIcon(checksState)));
+    }
+
+    return stateIcons;
+  }
+
+  function renderCompactQueueNav(pr, direction) {
+    const disabled = !pr;
+    const icon = direction === "previous" ? iconSvg.chevronLeft : iconSvg.chevronRight;
+    const label = direction === "previous" ? "Previous pull request" : "Next pull request";
+
+    return `<button class="queue-compact-nav" type="button"${disabled ? " disabled" : ` data-select-pr data-repo-full-name="${escapeHtml(pr.repoFullName)}" data-pr-number="${pr.number}"`} aria-label="${label}">
+      <span class="octicon">${icon}</span>
     </button>`;
   }
 
@@ -769,12 +786,21 @@
     const previousPr = pullRequests[currentIndex - 1] || null;
     const currentPr = pullRequests[currentIndex] || null;
     const nextPr = pullRequests[currentIndex + 1] || null;
+    const stateIcons = currentPr ? stateIconsForPr(currentPr, { compact: true }) : [];
 
-    return `<div class="queue-compact-bar">
-      ${renderCompactQueueItem(previousPr, "Previous")}
-      ${renderCompactQueueItem(currentPr, "Current", true)}
-      ${renderCompactQueueItem(nextPr, "Next")}
-      <div class="queue-compact-progress">${currentIndex + 1} of ${pullRequests.length}</div>
+    return `<div class="queue-compact-panel">
+      ${renderCompactQueueNav(previousPr, "previous")}
+      <button class="queue-compact-current" type="button" data-select-pr data-repo-full-name="${escapeHtml(currentPr.repoFullName)}" data-pr-number="${currentPr.number}" aria-pressed="true">
+        <span class="queue-compact-current-copy">
+          <span class="queue-compact-meta">${escapeHtml(currentPr.repo)} #${currentPr.number}</span>
+          <span class="queue-compact-title">${escapeHtml(currentPr.title)}</span>
+        </span>
+        <span class="queue-state-cluster queue-state-cluster-compact">
+          ${stateIcons.join("")}
+        </span>
+      </button>
+      <div class="queue-compact-progress">${currentIndex + 1}<span>/</span>${pullRequests.length}</div>
+      ${renderCompactQueueNav(nextPr, "next")}
     </div>`;
   }
 
@@ -783,7 +809,10 @@
     const startedAt = performance.now();
 
     if (state.queueMode === "compact") {
-      listNode.innerHTML = renderCompactQueue(pullRequests);
+      if (queueCompactSlotNode) {
+        queueCompactSlotNode.innerHTML = renderCompactQueue(pullRequests);
+      }
+      listNode.innerHTML = "";
       if (queueFooterNode) {
         queueFooterNode.innerHTML = "";
         queueFooterNode.hidden = true;
@@ -801,6 +830,9 @@
     }
 
     const visiblePullRequests = pullRequests.slice(0, state.queueVisibleCount);
+    if (queueCompactSlotNode) {
+      queueCompactSlotNode.innerHTML = "";
+    }
     listNode.innerHTML = visiblePullRequests.map(renderQueueItem).join("");
     if (visiblePullRequests.length) {
       reportClientPerformanceMilestone("queue_ready", performance.now());
@@ -824,22 +856,17 @@
     const compact = state.queueMode === "compact";
     queueStripNode.classList.toggle("compact", compact);
     queueControlsNode.hidden = compact;
-    queueBodyNode.hidden = false;
-
-    const toggle = queueStripNode.querySelector("[data-queue-toggle]");
-    if (toggle) {
-      toggle.setAttribute("aria-expanded", compact ? "false" : "true");
+    queueBodyNode.hidden = compact;
+    if (queueCompactSlotNode) {
+      queueCompactSlotNode.hidden = !compact;
     }
 
-    const modeLabel = queueStripNode.querySelector("[data-queue-mode-label]");
-    if (modeLabel) {
-      modeLabel.textContent = compact ? "Compact" : "Expanded";
-    }
-
-    const chevron = queueStripNode.querySelector("[data-queue-chevron]");
-    if (chevron) {
-      chevron.textContent = compact ? "▸" : "▾";
-    }
+    queueStripNode.querySelectorAll("[data-queue-mode]").forEach((button) => {
+      const mode = button.getAttribute("data-queue-mode");
+      const selected = mode === state.queueMode;
+      button.classList.toggle("active", selected);
+      button.setAttribute("aria-selected", selected ? "true" : "false");
+    });
   }
 
   function syncRefreshTelemetryUi() {
@@ -2491,13 +2518,6 @@
   window.addEventListener("scroll", updateActiveNavigatorFromScroll, { passive: true });
 
   queueStripNode?.addEventListener("click", (event) => {
-    const toggle = event.target.closest("[data-queue-toggle]");
-    if (toggle && !event.target.closest("[data-filter-menu-toggle]")) {
-      state.queueMode = state.queueMode === "expanded" ? "compact" : "expanded";
-      renderAll();
-      return;
-    }
-
     const loadMore = event.target.closest("[data-queue-load-more]");
     if (loadMore) {
       state.queueVisibleCount += QUEUE_PAGE_SIZE;
@@ -2692,6 +2712,16 @@
   });
 
   document.addEventListener("click", (event) => {
+    const queueModeButton = event.target.closest("[data-queue-mode]");
+    if (queueModeButton) {
+      const nextMode = queueModeButton.getAttribute("data-queue-mode") || "expanded";
+      if (nextMode !== state.queueMode) {
+        state.queueMode = nextMode;
+        renderAll();
+      }
+      return;
+    }
+
     if (!filterMenuNode || !filterMenuToggleNode || filterMenuNode.hidden) {
       return;
     }
